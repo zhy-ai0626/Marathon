@@ -9,11 +9,11 @@ package com.ycom.account;
  * is always owned and uses the default animation sheets instead.</p>
  */
 public enum PlayerSkin {
-    CLASSIC("classic", "CLASSIC", 0),
-    CHERYL("cheryl", "CHERYL", 500),
-    DAVE("dave", "DAVE", 500),
-    MATT("matt", "MATT", 500),
-    MAZZ("mazz", "MAZZ", 500);
+    CLASSIC("classic", "经典", 0),
+    CHERYL("cheryl", "雪莉", 500),
+    DAVE("dave", "戴夫", 500),
+    MATT("matt", "马特", 500),
+    MAZZ("mazz", "马兹", 500);
 
     private final String id;
     private final String displayName;

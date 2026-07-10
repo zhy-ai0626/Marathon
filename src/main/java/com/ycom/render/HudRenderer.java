@@ -18,12 +18,22 @@ public class HudRenderer {
     private static final DecimalFormat SPEED_FORMAT = new DecimalFormat("0.00x");
     private static final DecimalFormat TIMER_FORMAT = new DecimalFormat("0.0s");
 
+    private final Color accent;
+
+    public HudRenderer() {
+        this(UIUtils.YELLOW);
+    }
+
+    public HudRenderer(Color accent) {
+        this.accent = accent == null ? UIUtils.YELLOW : accent;
+    }
+
     public void draw(GraphicsContext gc, com.ycom.core.PhysicsSnapshot snap) {
         gc.setTextAlign(TextAlignment.LEFT);
 
         boolean topRunVisible = Session.isLoggedIn() && Session.current().getHighScore() > 0;
         double panelW = 440.0;
-        double panelH = topRunVisible ? 240.0 : 190.0;
+        double panelH = topRunVisible ? 360.0 : 310.0;
         double startX = 24.0;
         double startY = 24.0;
 
@@ -38,7 +48,7 @@ public class HudRenderer {
         gc.setFill(UIUtils.BORDER);
         gc.setFont(SCORE_FONT);
         double y = startY + 50.0;
-        gc.fillText("SCORE: " + snap.score(), startX + 24.0, y);
+        gc.fillText("得分：" + snap.score(), startX + 24.0, y);
         y += 40.0;
 
         gc.setFont(HUD_FONT);
@@ -47,18 +57,21 @@ public class HudRenderer {
             int gap = acc.getHighScore() - snap.score();
             if (gap > 0) {
                 gc.setFill(UIUtils.BORDER);
-                gc.fillText("TOP RUN: " + gap, startX + 24.0, y);
+                gc.fillText("距最高分：" + gap, startX + 24.0, y);
             } else {
                 gc.setFill(UIUtils.RED);
-                gc.fillText("NEW BEST! +" + (-gap), startX + 24.0, y);
+                gc.fillText("新纪录！+" + (-gap), startX + 24.0, y);
                 gc.setFill(UIUtils.BORDER);
             }
             y += 40.0;
         }
 
-        gc.fillText("COINS: " + snap.runCoins() + " (ALL: " + snap.coins() + ")", startX + 24.0, y); y += 40.0;
-        gc.fillText("SPEED: " + SPEED_FORMAT.format(snap.worldRate()), startX + 24.0, y); y += 40.0;
-        gc.fillText("CAPSULES: " + snap.revivalCount(), startX + 24.0, y);
+        gc.fillText("金币：" + snap.runCoins() + "（总计：" + snap.coins() + "）", startX + 24.0, y); y += 40.0;
+        gc.fillText("速度：" + SPEED_FORMAT.format(snap.worldRate()), startX + 24.0, y); y += 40.0;
+        gc.fillText("胶囊：" + snap.revivalCount(), startX + 24.0, y); y += 40.0;
+        gc.fillText("阶段：" + snap.chapterLabel(), startX + 24.0, y); y += 40.0;
+        gc.fillText("连贯：" + SPEED_FORMAT.format(snap.flowMultiplier()) + "  " + (int) Math.round(snap.flowMeter() * 100) + "%", startX + 24.0, y); y += 40.0;
+        gc.fillText("模式：" + snap.modeLabel(), startX + 24.0, y);
 
         drawMissions(gc, snap.missions());
 
@@ -74,7 +87,7 @@ public class HudRenderer {
                 case "magnet": icon = "magnet"; color = UIUtils.PINK; break;
                 case "revive": icon = "revival"; color = Color.rgb(255, 200, 50); break;
                 case "boost": icon = "sprite"; color = UIUtils.PINK; break;
-                case "score_multiplier": icon = "treadmill"; color = UIUtils.YELLOW; break;
+                case "score_multiplier": icon = "treadmill"; color = accent; break;
             }
             drawBuffTimer(gc, icon, effect.duration(), effect.maxDuration(), color, bcx, bcy, size);
             bcy -= stride;
@@ -101,10 +114,10 @@ public class HudRenderer {
 
         gc.setFill(UIUtils.BORDER);
         gc.fillRect(x, y, panelW, headerH);
-        gc.setFill(UIUtils.YELLOW);
+        gc.setFill(accent);
         gc.setFont(HUD_FONT);
         gc.setTextAlign(TextAlignment.LEFT);
-        gc.fillText("MISSIONS", x + 16.0, y + 30.0);
+        gc.fillText("任务", x + 16.0, y + 30.0);
 
         Font rowFont = Font.font("Courier New", FontWeight.BOLD, 18.0);
         gc.setFont(rowFont);
@@ -114,7 +127,7 @@ public class HudRenderer {
             boolean done = m.isCompleted();
             gc.setFill(done ? UIUtils.GREEN : UIUtils.BORDER);
             gc.setTextAlign(TextAlignment.LEFT);
-            gc.fillText((done ? "[DONE] " : "[    ] ") + m.description(), x + 16.0, rowY);
+            gc.fillText((done ? "[完成] " : "[    ] ") + m.description(), x + 16.0, rowY);
             gc.setTextAlign(TextAlignment.RIGHT);
             gc.fillText(m.progressText(), x + panelW - 16.0, rowY);
         }

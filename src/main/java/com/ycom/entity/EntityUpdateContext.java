@@ -1,16 +1,16 @@
 package com.ycom.entity;
 
 import com.ycom.event.EventBus;
-import com.ycom.system.InputSystem;
+import com.ycom.system.ActionInput;
 
 public final class EntityUpdateContext {
-    private final InputSystem input;
+    private final ActionInput input;
     private final EventBus eventBus;
     private final Player player;
     private final double fixedDt;
     private final com.ycom.world.GameWorld world;
 
-    public EntityUpdateContext(InputSystem input, EventBus eventBus, Player player, double fixedDt, com.ycom.world.GameWorld world) {
+    public EntityUpdateContext(ActionInput input, EventBus eventBus, Player player, double fixedDt, com.ycom.world.GameWorld world) {
         this.input = input;
         this.eventBus = eventBus;
         this.player = player;
@@ -18,7 +18,7 @@ public final class EntityUpdateContext {
         this.world = world;
     }
 
-    public InputSystem input() {
+    public ActionInput input() {
         return input;
     }
 

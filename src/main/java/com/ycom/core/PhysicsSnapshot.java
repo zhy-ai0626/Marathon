@@ -18,5 +18,10 @@ public record PhysicsSnapshot(
     double deathTimer,
     List<ParticleSystem.Shard> particles,
     List<PowerUpEffect> effects,
-    List<com.ycom.system.mission.Mission> missions
+    List<com.ycom.system.mission.Mission> missions,
+    String chapterLabel,
+    double flowMeter,
+    double flowMultiplier,
+    String modeLabel,
+    com.ycom.replay.GhostTrace.Sample ghost
 ) {}

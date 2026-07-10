@@ -1,0 +1,92 @@
+package com.ycom.replay;
+
+import com.ycom.core.Config;
+import com.ycom.core.GameMode;
+import com.ycom.entity.Player;
+import com.ycom.resource.AudioManager;
+import com.ycom.system.GameSession;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Re-simulates a recorded replay into a {@link GhostTrace}.
+ *
+ * <p>Runs a fully isolated, seeded {@link GameSession} to completion before
+ * the live run starts (the static TimeManager means two sessions must never
+ * tick concurrently). SFX are muted and mission history is isolated so the
+ * pre-simulation leaves zero traces on the live game.</p>
+ */
+public final class ReplayPlayer {
+
+    /** Safety cap: ten minutes of physics at 60 ticks per second. */
+    public static final int MAX_SIMULATED_TICKS = 36_000;
+
+    /** Outcome of a full offline re-simulation. */
+    public record Result(GhostTrace trace, int finalScore, int finalDistance, int ticksSimulated) {}
+
+    private ReplayPlayer() {}
+
+    public static Result simulate(Replay replay) {
+        ReplayHeader h = replay.header();
+        Map<Integer, Replay.Action> revives = new HashMap<>();
+        for (Replay.Event e : replay.events()) {
+            if (e.action() == Replay.Action.REVIVE_CAPSULE || e.action() == Replay.Action.REVIVE_COINS) {
+                revives.put(e.tick(), e.action());
+            }
+        }
+        ScriptedInput input = new ScriptedInput(replay.events());
+        int limit = Math.min(Math.max(h.durationTicks(), 0), MAX_SIMULATED_TICKS);
+        double fixedDt = Config.FIXED_TIMESTEP_SECONDS;
+        List<GhostTrace.Sample> samples = new ArrayList<>(limit);
+
+        AtomicBoolean died = new AtomicBoolean(false);
+        AudioManager.setSfxMuted(true);
+        try {
+            GameSession sim = new GameSession(parseDifficulty(h.difficulty()), parseMode(h.mode()), h.seed(),
+                    h.startingCoins(), h.startingCapsules(), h.headStart(), () -> died.set(true), true);
+            int t = 0;
+            for (; t < limit; t++) {
+                Replay.Action revive = revives.get(t);
+                if (revive != null && died.get()) {
+                    boolean revived = revive == Replay.Action.REVIVE_CAPSULE
+                            ? sim.reviveWithCapsule()
+                            : sim.reviveWithCoins();
+                    if (revived) {
+                        died.set(false);
+                    }
+                }
+                if (died.get()) {
+                    break;
+                }
+                input.tick(t);
+                sim.update(fixedDt, input);
+                Player p = sim.player();
+                samples.add(new GhostTrace.Sample(p.getX(), p.getY(), p.getZ(), p.getHeight(),
+                        p.state(), (t + 1) * fixedDt));
+            }
+            return new Result(new GhostTrace(samples), sim.score(), sim.distanceMeters(), t);
+        } finally {
+            AudioManager.setSfxMuted(false);
+        }
+    }
+
+    private static Config.Difficulty parseDifficulty(String raw) {
+        try {
+            return Config.Difficulty.valueOf(raw);
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            return Config.DEFAULT_DIFFICULTY;
+        }
+    }
+
+    private static GameMode parseMode(String raw) {
+        try {
+            return GameMode.valueOf(raw);
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            return GameMode.TARGET_RUN;
+        }
+    }
+}

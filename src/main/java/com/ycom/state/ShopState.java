@@ -82,51 +82,51 @@ public class ShopState implements GameState {
 
     private void tryBuyCapsule() {
         if (!profile.isLoggedIn()) {
-            flash("Login required");
+            flash("请先登录");
             return;
         }
         if (!profile.buyCapsule(CAPSULE_PRICE)) {
-            flash("Not enough coins");
+            flash("金币不足");
             return;
         }
         AudioManager.playSfx("coin");
-        flash("Capsule purchased!");
+        flash("复活胶囊已购买");
     }
 
     private void trySkinAction() {
         PlayerSkin skin = PlayerSkin.values()[skinIndex];
         if (!profile.isLoggedIn()) {
-            flash("Login required");
+            flash("请先登录");
             return;
         }
         if (profile.ownsSkin(skin)) {
             if (profile.selectedSkin() == skin) {
-                flash("Already in use");
+                flash("正在使用");
             } else if (profile.selectSkin(skin)) {
                 AudioManager.playSfx("coin");
-                flash("Skin equipped!");
+                flash("皮肤已装备");
             }
             return;
         }
         if (profile.buySkin(skin)) {
             AudioManager.playSfx("coin");
-            flash("Skin purchased!");
+            flash("皮肤已购买");
         } else {
-            flash("Not enough coins");
+            flash("金币不足");
         }
     }
 
     private void tryBuyHeadStart() {
         if (!profile.isLoggedIn()) {
-            flash("Login required");
+            flash("请先登录");
             return;
         }
         if (!profile.buyHeadStart(HEAD_START_PRICE)) {
-            flash("Not enough coins");
+            flash("金币不足");
             return;
         }
         AudioManager.playSfx("coin");
-        flash("Head start purchased!");
+        flash("开局冲刺已购买");
     }
 
     private void flash(String msg) {
@@ -144,9 +144,9 @@ public class ShopState implements GameState {
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(10.0);
         gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 76.0));
-        gc.strokeText("SHOP", Config.LOGICAL_WIDTH / 2.0, 110.0);
+        gc.strokeText("商店", Config.LOGICAL_WIDTH / 2.0, 110.0);
         gc.setFill(UIUtils.YELLOW);
-        gc.fillText("SHOP", Config.LOGICAL_WIDTH / 2.0, 110.0);
+        gc.fillText("商店", Config.LOGICAL_WIDTH / 2.0, 110.0);
 
         drawWalletBar(gc);
 
@@ -167,10 +167,10 @@ public class ShopState implements GameState {
     private void drawWalletBar(GraphicsContext gc) {
         String text;
         if (!profile.isLoggedIn()) {
-            text = "GUEST MODE (LOGIN TO BUY)";
+            text = "游客模式（登录后可购买）";
         } else {
-            text = "COINS: " + profile.coins() + "    CAPSULES: " + profile.capsules()
-                    + "    HEAD STARTS: " + profile.headStarts();
+            text = "金币：" + profile.coins() + "    胶囊：" + profile.capsules()
+                    + "    开局冲刺：" + profile.headStarts();
         }
 
         double w = 1100, h = 68;
@@ -202,10 +202,10 @@ public class ShopState implements GameState {
         gc.setFill(UIUtils.BORDER);
         gc.setTextAlign(TextAlignment.CENTER);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 34.0));
-        gc.fillText("REVIVAL CAPSULE", x + 270, y + 210);
+        gc.fillText("复活胶囊", x + 270, y + 210);
 
         gc.setFont(Font.font("Arial Black", FontWeight.NORMAL, 22.0));
-        gc.fillText("COST: " + CAPSULE_PRICE + " COINS", x + 270, y + 250);
+        gc.fillText("价格：" + CAPSULE_PRICE + " 金币", x + 270, y + 250);
 
         UIUtils.drawNeoButton(gc, input, btnBuyCapsule());
     }
@@ -219,16 +219,16 @@ public class ShopState implements GameState {
         gc.setFill(UIUtils.BORDER);
         gc.setTextAlign(TextAlignment.CENTER);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 34.0));
-        gc.fillText("SKIN: " + skin.displayName(), x + 270, y + 210);
+        gc.fillText("皮肤：" + skin.displayName(), x + 270, y + 210);
 
         gc.setFont(Font.font("Arial Black", FontWeight.NORMAL, 22.0));
         String status;
         if (profile.selectedSkin() == skin) {
-            status = "IN USE";
+            status = "使用中";
         } else if (profile.ownsSkin(skin)) {
-            status = "OWNED";
+            status = "已拥有";
         } else {
-            status = "COST: " + skin.price() + " COINS";
+            status = "价格：" + skin.price() + " 金币";
         }
         gc.fillText(status, x + 270, y + 250);
 
@@ -255,10 +255,10 @@ public class ShopState implements GameState {
         gc.setFill(UIUtils.BORDER);
         gc.setTextAlign(TextAlignment.CENTER);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 34.0));
-        gc.fillText("HEAD START", x + 270, y + 210);
+        gc.fillText("开局冲刺", x + 270, y + 210);
 
         gc.setFont(Font.font("Arial Black", FontWeight.NORMAL, 22.0));
-        gc.fillText("COST: " + HEAD_START_PRICE + " COINS  (SPEED BOOST AT START)", x + 270, y + 250);
+        gc.fillText("价格：" + HEAD_START_PRICE + " 金币（开局加速）", x + 270, y + 250);
 
         UIUtils.drawNeoButton(gc, input, btnBuyHeadStart());
     }
@@ -290,7 +290,7 @@ public class ShopState implements GameState {
     private UIUtils.NeoBtn btnBuyCapsule() {
         double w = 540, h = 360, gap = 40;
         double startX = (Config.LOGICAL_WIDTH - (3 * w + 2 * gap)) / 2.0;
-        return new UIUtils.NeoBtn(startX + (w - 240) / 2.0, 395 + h - 80 - 15, 240, 70, UIUtils.WHITE, "BUY", 24);
+        return new UIUtils.NeoBtn(startX + (w - 240) / 2.0, 395 + h - 80 - 15, 240, 70, UIUtils.WHITE, "购买", 24);
     }
 
     private double skinsCardX() {
@@ -310,21 +310,21 @@ public class ShopState implements GameState {
         PlayerSkin skin = PlayerSkin.values()[skinIndex];
         String label;
         if (profile.selectedSkin() == skin) {
-            label = "IN USE";
+            label = "使用中";
         } else if (profile.ownsSkin(skin)) {
-            label = "SELECT";
+            label = "选择";
         } else {
-            label = "BUY";
+            label = "购买";
         }
         return new UIUtils.NeoBtn(skinsCardX() + (540 - 240) / 2.0, 395 + 360 - 80 - 15, 240, 70, UIUtils.WHITE, label, 24);
     }
 
     private UIUtils.NeoBtn btnBuyHeadStart() {
         double x = skinsCardX() + 540 + 40;
-        return new UIUtils.NeoBtn(x + (540 - 240) / 2.0, 395 + 360 - 80 - 15, 240, 70, UIUtils.WHITE, "BUY", 24);
+        return new UIUtils.NeoBtn(x + (540 - 240) / 2.0, 395 + 360 - 80 - 15, 240, 70, UIUtils.WHITE, "购买", 24);
     }
 
     private UIUtils.NeoBtn btnBack() {
-        return new UIUtils.NeoBtn(80.0, 880.0, 240.0, 72.0, UIUtils.WHITE, "BACK", 30);
+        return new UIUtils.NeoBtn(80.0, 880.0, 240.0, 72.0, UIUtils.WHITE, "返回", 30);
     }
 }

@@ -18,6 +18,9 @@ import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.image.Image;
 import javafx.scene.image.WritableImage;
 import javafx.scene.paint.Color;
+import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.LinearGradient;
+import javafx.scene.paint.Stop;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
@@ -38,7 +41,9 @@ public class RenderSystem {
     private final double horizonY;
     private final Projector projector;
     private final ObstacleRenderer obstacleRenderer;
-    private final com.ycom.render.HudRenderer hudRenderer = new com.ycom.render.HudRenderer();
+    private final com.ycom.render.HudRenderer hudRenderer;
+    private final com.ycom.theme.TrackTheme theme;
+    private final com.ycom.theme.ThemeDefinition def;
     private final Camera camera = new Camera(0.0, 0.0, 0.0);
     private final List<RenderSnapshot> objectBuffer = new ArrayList<>();
     private final com.ycom.render.RendererRegistry registry = new com.ycom.render.RendererRegistry();
@@ -50,7 +55,14 @@ public class RenderSystem {
     }
 
     public RenderSystem(Canvas canvas, com.ycom.account.PlayerSkin skin) {
+        this(canvas, skin, com.ycom.theme.TrackTheme.CLASSIC_UKIYO_E);
+    }
+
+    public RenderSystem(Canvas canvas, com.ycom.account.PlayerSkin skin, com.ycom.theme.TrackTheme theme) {
         this.skin = skin == null ? com.ycom.account.PlayerSkin.CLASSIC : skin;
+        this.theme = theme == null ? com.ycom.theme.TrackTheme.CLASSIC_UKIYO_E : theme;
+        this.def = this.theme.definition();
+        this.hudRenderer = new com.ycom.render.HudRenderer(def.hudAccent());
         this.canvas = canvas;
         this.cx = Config.LOGICAL_WIDTH / 2.0;
         this.horizonY = Config.LOGICAL_HEIGHT * 0.38;
@@ -79,7 +91,13 @@ public class RenderSystem {
             double phase = obj.animationTime() * 6.0;
             drawBobbingIcon(gc, p, "random", Color.DARKSLATEGRAY, "?", phase);
         });
-        registry.register(GameObject.ObjectKind.OBSTACLE, this.obstacleRenderer);
+        registry.register(GameObject.ObjectKind.OBSTACLE, (gc, obj, p, cam) -> {
+            obstacleRenderer.render(gc, obj, p, cam);
+            if (def.obstacleTint() != null) {
+                gc.setFill(def.obstacleTint());
+                gc.fillRect(p.x() - p.width() / 2.0, p.y() - p.height() / 2.0, p.width(), p.height());
+            }
+        });
     }
 
     public void render(com.ycom.core.PhysicsSnapshot snap, com.ycom.system.ParticleSystem particles) {
@@ -89,8 +107,6 @@ public class RenderSystem {
         double alpha = frame.alpha(System.nanoTime());
         RenderSnapshot playerSnapshot = frame.player(alpha);
 
-        drawBackground(gc);
-
         double camX = playerSnapshot.x();
         double camY = Config.CAMERA_Y + playerSnapshot.y();
         double camZ = playerSnapshot.z() + Config.CAMERA_OFFSET_Z;
@@ -98,9 +114,18 @@ public class RenderSystem {
         camera.y = camY;
         camera.z = camZ;
 
+        drawBackground(gc);
+        drawMidground(gc, camera);
         drawTrack(gc, camera);
-        drawScenery(gc, camera);
+        if (def.tunnelRibs()) {
+            drawTunnelRibs(gc, camera);
+        }
+        if (def.drawScenery()) {
+            drawScenery(gc, camera);
+        }
+        drawFog(gc);
         drawObjects(gc, frame, alpha, playerSnapshot, camera);
+        drawGhost(gc, snap.ghost(), camera);
         particles.draw(gc, camX, camY, camZ, snap.particles());
         hudRenderer.draw(gc, snap);
     }
@@ -120,38 +145,95 @@ public class RenderSystem {
     }
 
     private void drawBackgroundLayer(GraphicsContext gc) {
-        String background = AssetManager.background();
-        if (com.ycom.resource.AssetManager.exists(background)) {
+        String background = def.backgroundAsset();
+        if (background != null && com.ycom.resource.AssetManager.exists(background)) {
             com.ycom.resource.AssetManager.draw(gc, background, 0.0, 0.0, Config.LOGICAL_WIDTH, Config.LOGICAL_HEIGHT);
         } else {
-            gc.setFill(UIUtils.CYAN);
+            // Missing optional asset: fall back to the theme sky gradient.
+            gc.setFill(new LinearGradient(0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
+                    new Stop(0.0, def.skyTop()), new Stop(1.0, def.skyHorizon())));
             gc.fillRect(0.0, 0.0, Config.LOGICAL_WIDTH, Config.LOGICAL_HEIGHT);
         }
+    }
 
-        // 绘制雪峰背景 (Neo-Brutalist Style)
+    /** Parallax silhouettes plus the themed ground plane, drawn every frame. */
+    private void drawMidground(GraphicsContext gc, Camera cam) {
+        double dx = -cam.x * 6.0;
+        switch (def.silhouette()) {
+            case PEAKS -> drawPeaks(gc, dx);
+            case SKYLINE -> drawSkyline(gc, dx);
+            case TUNNEL -> drawTunnelBack(gc, dx);
+        }
+
+        gc.setFill(def.ground());
+        gc.fillRect(0.0, horizonY, Config.LOGICAL_WIDTH, Config.LOGICAL_HEIGHT - horizonY);
+
+        gc.setLineWidth(8.0);
+        gc.setStroke(UIUtils.BORDER);
+        gc.strokeLine(0.0, horizonY, Config.LOGICAL_WIDTH, horizonY);
+    }
+
+    /** The classic ukiyo-e snow peaks (Neo-Brutalist style), now with parallax. */
+    private void drawPeaks(GraphicsContext gc, double dx) {
         gc.setLineWidth(5.0);
         gc.setStroke(UIUtils.BORDER);
-        
-        gc.setFill(UIUtils.WHITE); // 左侧矮雪峰
-        double[] xPoints = { -50, Config.LOGICAL_WIDTH * 0.25, Config.LOGICAL_WIDTH * 0.6 };
+
+        gc.setFill(def.nearPeak());
+        double[] xPoints = { -50 + dx, Config.LOGICAL_WIDTH * 0.25 + dx, Config.LOGICAL_WIDTH * 0.6 + dx };
         double[] yPoints = { horizonY, horizonY - 120, horizonY };
         gc.fillPolygon(xPoints, yPoints, 3);
         gc.strokePolygon(xPoints, yPoints, 3);
 
-        gc.setFill(Color.rgb(220, 220, 220)); // 右侧高雪峰
-        double[] xPoints2 = { Config.LOGICAL_WIDTH * 0.35, Config.LOGICAL_WIDTH * 0.75, Config.LOGICAL_WIDTH + 100 };
+        double far = dx * 0.6;
+        gc.setFill(def.farPeak());
+        double[] xPoints2 = { Config.LOGICAL_WIDTH * 0.35 + far, Config.LOGICAL_WIDTH * 0.75 + far, Config.LOGICAL_WIDTH + 100 + far };
         double[] yPoints2 = { horizonY, horizonY - 180, horizonY };
         gc.fillPolygon(xPoints2, yPoints2, 3);
         gc.strokePolygon(xPoints2, yPoints2, 3);
+    }
 
-        // Solid light sand ground (Ukiyo-e paper feel)
-        gc.setFill(Color.web("#F3E5AB"));
-        gc.fillRect(0.0, horizonY, Config.LOGICAL_WIDTH, Config.LOGICAL_HEIGHT - horizonY);
-        
-        // Thick horizon line
-        gc.setLineWidth(8.0);
+    /** Deterministic two-layer city skyline with sparse lit windows. */
+    private void drawSkyline(GraphicsContext gc, double dx) {
+        double w = 90.0;
+        int count = (int) (Config.LOGICAL_WIDTH / w) + 3;
+
+        gc.setFill(def.farPeak());
+        for (int i = -1; i < count; i++) {
+            double h = 40 + ((i * 53) % 71 + 71) % 71;
+            gc.fillRect(i * w + dx * 0.5, horizonY - h - 40.0, w - 6.0, h + 40.0);
+        }
+
+        for (int i = -1; i < count; i++) {
+            double h = 60 + ((i * 37) % 97 + 97) % 97;
+            double x = i * w + dx;
+            gc.setFill(def.nearPeak());
+            gc.fillRect(x, horizonY - h, w - 10.0, h);
+            gc.setFill(def.laneLine());
+            for (int wy = 0; wy < 3; wy++) {
+                if (26.0 + wy * 26.0 > h) break;
+                for (int wx = 0; wx < 3; wx++) {
+                    if (((i * 7 + wx * 3 + wy * 5) & 3) == 0) {
+                        gc.fillRect(x + 12.0 + wx * 24.0, horizonY - h + 14.0 + wy * 26.0, 10.0, 12.0);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Tunnel backdrop: solid ceiling mass with support pillars down to the horizon. */
+    private void drawTunnelBack(GraphicsContext gc, double dx) {
+        double ceilingBottom = horizonY - 150.0;
+        gc.setFill(def.nearPeak());
+        gc.fillRect(0.0, 0.0, Config.LOGICAL_WIDTH, ceilingBottom);
+
+        gc.setFill(def.farPeak());
+        double spacing = 170.0;
+        for (double x = positiveMod(dx, spacing) - spacing; x < Config.LOGICAL_WIDTH + spacing; x += spacing) {
+            gc.fillRect(x, ceilingBottom, 26.0, 150.0);
+        }
         gc.setStroke(UIUtils.BORDER);
-        gc.strokeLine(0.0, horizonY, Config.LOGICAL_WIDTH, horizonY);
+        gc.setLineWidth(5.0);
+        gc.strokeLine(0.0, ceilingBottom, Config.LOGICAL_WIDTH, ceilingBottom);
     }
 
     private void drawObjects(GraphicsContext gc, RenderFrame frame, double alpha, RenderSnapshot player, Camera cam) {
@@ -174,6 +256,28 @@ public class RenderSystem {
         }
     }
     
+    /** Translucent ghost runner overlay — pure rendering, never part of the world. */
+    private void drawGhost(GraphicsContext gc, com.ycom.replay.GhostTrace.Sample ghost, Camera cam) {
+        if (ghost == null || ghost.z() < cam.z + 0.8) {
+            return;
+        }
+        Projection p = projector.project(ghost.x(), ghost.y(), ghost.z(), Config.PLAYER_WIDTH, ghost.height(), cam);
+        if (p.scale() <= 0.0) {
+            return;
+        }
+        String sheet = switch (ghost.pose()) {
+            case BOOSTED_INVINCIBLE -> "boost";
+            case JUMPING -> "jump";
+            case SLIDING -> "slide";
+            default -> "run";
+        };
+        int frame = currentFrame(ghost.animationTime(), AssetManager.frameCount(sheet), 12.0);
+        gc.setGlobalAlpha(0.45);
+        com.ycom.resource.AssetManager.drawSpriteFrame(gc, sheet, frame,
+                p.x() - p.width() / 2.0, p.y() - p.height() / 2.0, p.width(), p.height());
+        gc.setGlobalAlpha(1.0);
+    }
+
     private void drawPlayer(GraphicsContext gc, RenderSnapshot player, Projection p) {
         if (player.reviveInvincible()) {
             gc.setFill(Color.rgb(255, 200, 50, 0.32));
@@ -328,15 +432,8 @@ public class RenderSystem {
 
     private void drawTrack(GraphicsContext gc, Camera cam) {
         String roadTex = "road_texture";
-        if (roadTex == null || !com.ycom.resource.AssetManager.exists(roadTex)) {
-            // Fallback if texture fails
-            gc.setStroke(UIUtils.BORDER);
-            gc.setLineWidth(5.0);
-            double roadHalfWidth = Config.LANE_WIDTH * 1.5;
-            for (int i = -3; i <= 3; i++) {
-                double lineX = i * Config.LANE_WIDTH / 2.0;
-                drawGroundLine(gc, lineX, cam.x, cam.y);
-            }
+        if (!def.useRoadTexture() || !com.ycom.resource.AssetManager.exists(roadTex)) {
+            drawProceduralTrack(gc, cam);
             return;
         }
         
@@ -368,6 +465,92 @@ public class RenderSystem {
                 nearShiftX - nearHalf, nearY
             );
         }
+    }
+
+    /** Textureless themed track: filled road surface, edge + lane lines, optional chevrons. */
+    private void drawProceduralTrack(GraphicsContext gc, Camera cam) {
+        double roadHalfWidth = Config.LANE_WIDTH * 1.6;
+        double nearZ = 1.0;
+        double farZ = 220.0;
+        double nearScale = Config.FOCAL_LENGTH / nearZ;
+        double farScale = Config.FOCAL_LENGTH / farZ;
+        double nearY = horizonY - (-cam.y) * nearScale;
+        double farY = horizonY - (-cam.y) * farScale;
+        double nearCx = cx + (0.0 - cam.x) * nearScale;
+        double farCx = cx + (0.0 - cam.x) * farScale;
+
+        double[] xs = {
+                nearCx - roadHalfWidth * nearScale, nearCx + roadHalfWidth * nearScale,
+                farCx + roadHalfWidth * farScale, farCx - roadHalfWidth * farScale };
+        double[] ys = { nearY, nearY, farY, farY };
+        gc.setFill(def.trackSurface());
+        gc.fillPolygon(xs, ys, 4);
+
+        gc.setStroke(def.laneLine());
+        gc.setLineWidth(6.0);
+        drawGroundLine(gc, -roadHalfWidth, cam.x, cam.y);
+        drawGroundLine(gc, roadHalfWidth, cam.x, cam.y);
+        gc.setLineWidth(3.0);
+        drawGroundLine(gc, -Config.LANE_WIDTH / 2.0, cam.x, cam.y);
+        drawGroundLine(gc, Config.LANE_WIDTH / 2.0, cam.x, cam.y);
+
+        if (def.laneChevrons()) {
+            drawChevrons(gc, cam);
+        }
+    }
+
+    /** Forward-pointing chevrons scrolling with the track — direction cues for SUBWAY. */
+    private void drawChevrons(GraphicsContext gc, Camera cam) {
+        double spacing = 30.0;
+        double zOffset = positiveMod(cam.z, spacing);
+        gc.setFill(def.laneLine());
+        for (double dZ = 220.0 - zOffset; dZ > 3.0; dZ -= spacing) {
+            double sBase = Config.FOCAL_LENGTH / dZ;
+            double sTip = Config.FOCAL_LENGTH / (dZ + 2.5);
+            double yBase = horizonY - (-cam.y) * sBase;
+            double yTip = horizonY - (-cam.y) * sTip;
+            for (int lane = -1; lane <= 1; lane++) {
+                double laneX = lane * Config.LANE_WIDTH;
+                double xBase = cx + (laneX - cam.x) * sBase;
+                double xTip = cx + (laneX - cam.x) * sTip;
+                double halfW = 1.1 * sBase;
+                gc.fillPolygon(
+                        new double[] { xBase - halfW, xBase + halfW, xTip },
+                        new double[] { yBase, yBase, yTip }, 3);
+            }
+        }
+    }
+
+    /** Tunnel cross-section ribs: wall-ceiling-wall strokes marching toward the horizon. */
+    private void drawTunnelRibs(GraphicsContext gc, Camera cam) {
+        double spacing = 40.0;
+        double wallX = Config.LANE_WIDTH * 2.6;
+        double ribTop = 9.0;
+        double zOffset = positiveMod(cam.z, spacing);
+        gc.setStroke(def.farPeak());
+        gc.setLineWidth(4.0);
+        for (double dZ = 220.0 - zOffset; dZ > 2.0; dZ -= spacing) {
+            double scale = Config.FOCAL_LENGTH / dZ;
+            double groundY = horizonY - (0.0 - cam.y) * scale;
+            double topY = horizonY - (ribTop - cam.y) * scale;
+            double leftX = cx + (-wallX - cam.x) * scale;
+            double rightX = cx + (wallX - cam.x) * scale;
+            gc.strokeLine(leftX, groundY, leftX, topY);
+            gc.strokeLine(leftX, topY, rightX, topY);
+            gc.strokeLine(rightX, topY, rightX, groundY);
+        }
+    }
+
+    /** Horizon fog band that fades the distance into the theme's fog color. */
+    private void drawFog(GraphicsContext gc) {
+        Color fog = def.fog();
+        if (fog == null || def.fogStrength() <= 0.0) {
+            return;
+        }
+        gc.setFill(new LinearGradient(0.0, horizonY - 60.0, 0.0, horizonY + 120.0, false, CycleMethod.NO_CYCLE,
+                new Stop(0.0, Color.color(fog.getRed(), fog.getGreen(), fog.getBlue(), def.fogStrength())),
+                new Stop(1.0, Color.color(fog.getRed(), fog.getGreen(), fog.getBlue(), 0.0))));
+        gc.fillRect(0.0, horizonY - 60.0, Config.LOGICAL_WIDTH, 180.0);
     }
 
     private static final String[] SCENERY_KEYS = {

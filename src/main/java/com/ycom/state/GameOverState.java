@@ -56,13 +56,52 @@ public class GameOverState implements GameState {
     @Override
     public void update(double dt) {
         time += dt;
+        boolean retryKey = input.isKeyJustPressed(KeyCode.R)
+                || input.isKeyJustPressed(KeyCode.ENTER);
+        boolean retryClick = input.isMouseJustClicked()
+                && btnRetry().contains(input.getMouseX(), input.getMouseY());
+        if (retryKey || retryClick) {
+            restartRun();
+            return;
+        }
+        if (lastReplay() != null) {
+            boolean ghostKey = input.isKeyJustPressed(KeyCode.G);
+            boolean ghostClick = input.isMouseJustClicked()
+                    && btnGhost().contains(input.getMouseX(), input.getMouseY());
+            if (ghostKey || ghostClick) {
+                raceGhost();
+                return;
+            }
+        }
         boolean keyTrigger = input.isKeyJustPressed(KeyCode.SPACE)
-                || input.isKeyJustPressed(KeyCode.ENTER)
                 || input.isKeyJustPressed(KeyCode.Q);
         boolean clickTrigger = input.isMouseJustClicked()
                 && btnMenu().contains(input.getMouseX(), input.getMouseY());
         if (keyTrigger || clickTrigger) {
             gsm.setState(StateId.MENU);
+        }
+    }
+
+    /** The replay of the run just finished, or {@code null} when unavailable. */
+    private com.ycom.replay.Replay lastReplay() {
+        return gsm.getState(StateId.PLAYING) instanceof PlayingState playing
+                ? playing.lastReplay() : null;
+    }
+
+    /** Restarts on the same seed racing the just-finished run's ghost. */
+    private void raceGhost() {
+        com.ycom.replay.Replay replay = lastReplay();
+        if (replay != null && gsm.getState(StateId.PLAYING) instanceof PlayingState playing) {
+            playing.resetGameAgainstGhost(replay);
+            gsm.setState(StateId.PLAYING);
+        }
+    }
+
+    /** One-click quick restart: same difficulty, straight back into a run. */
+    private void restartRun() {
+        if (gsm.getState(StateId.PLAYING) instanceof PlayingState playing) {
+            playing.resetGame();
+            gsm.setState(StateId.PLAYING);
         }
     }
 
@@ -82,13 +121,17 @@ public class GameOverState implements GameState {
         drawStatCards(gc);
         drawMissionCard(gc);
         
+        UIUtils.drawNeoButton(gc, input, btnRetry());
+        if (lastReplay() != null) {
+            UIUtils.drawNeoButton(gc, input, btnGhost());
+        }
         UIUtils.drawNeoButton(gc, input, btnMenu());
-        
+
         gc.setTextAlign(TextAlignment.LEFT);
     }
 
     private void drawTitle(GraphicsContext gc) {
-        String text = isWin ? "YOU WIN!" : "GAME OVER";
+        String text = isWin ? "胜利！" : "游戏结束";
         gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 90));
         gc.setTextAlign(TextAlignment.CENTER);
         double cx = Config.LOGICAL_WIDTH * 0.3;
@@ -105,9 +148,9 @@ public class GameOverState implements GameState {
             gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 40));
             gc.setStroke(UIUtils.BORDER);
             gc.setLineWidth(6.0);
-            gc.strokeText("NEW HIGH SCORE!", cx, cy + 60);
+            gc.strokeText("新的最高分！", cx, cy + 60);
             gc.setFill(UIUtils.YELLOW);
-            gc.fillText("NEW HIGH SCORE!", cx, cy + 60);
+            gc.fillText("新的最高分！", cx, cy + 60);
         }
     }
 
@@ -129,7 +172,7 @@ public class GameOverState implements GameState {
         gc.setFill(UIUtils.BORDER);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 48));
         gc.setTextAlign(TextAlignment.CENTER);
-        gc.fillText("SCORE: " + finalScore, x + w / 2.0, y + h / 2.0 + 16);
+        gc.fillText("得分：" + finalScore, x + w / 2.0, y + h / 2.0 + 16);
     }
 
     private void drawStatCards(GraphicsContext gc) {
@@ -156,7 +199,7 @@ public class GameOverState implements GameState {
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 30));
         gc.setTextAlign(TextAlignment.CENTER);
         
-        String stats = String.format("COINS: %s   |   CAPSULES: %s   |   BEST: %s", coins, caps, best);
+        String stats = String.format("金币：%s   |   胶囊：%s   |   最高分：%s", coins, caps, best);
         gc.fillText(stats, x + w / 2.0, y + h / 2.0 + 10);
     }
 
@@ -184,7 +227,7 @@ public class GameOverState implements GameState {
         gc.setFill(UIUtils.YELLOW);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 28));
         gc.setTextAlign(TextAlignment.CENTER);
-        gc.fillText("RUN MISSIONS", x + w / 2.0, y + 42);
+        gc.fillText("本局任务", x + w / 2.0, y + 42);
 
         for (int i = 0; i < missions.size(); i++) {
             com.ycom.system.mission.Mission m = missions.get(i);
@@ -194,14 +237,14 @@ public class GameOverState implements GameState {
             gc.setFill(done ? UIUtils.GREEN : UIUtils.BORDER);
             gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 24));
             gc.setTextAlign(TextAlignment.LEFT);
-            gc.fillText((done ? "[DONE] " : "[    ] ") + m.description(), x + 30, rowY + 34);
+            gc.fillText((done ? "[完成] " : "[    ] ") + m.description(), x + 30, rowY + 34);
 
             gc.setFont(Font.font("Courier New", FontWeight.BOLD, 22));
             gc.setFill(UIUtils.BORDER);
-            gc.fillText("PROGRESS: " + m.progressText(), x + 30, rowY + 62);
+            gc.fillText("进度：" + m.progressText(), x + 30, rowY + 62);
             gc.setTextAlign(TextAlignment.RIGHT);
             gc.setFill(done ? UIUtils.GREEN : UIUtils.BORDER);
-            gc.fillText("REWARD: +" + m.rewardCoins() + " COINS", x + w - 30, rowY + 62);
+            gc.fillText("奖励：+" + m.rewardCoins() + " 金币", x + w - 30, rowY + 62);
         }
 
         // Footer: total reward
@@ -214,13 +257,27 @@ public class GameOverState implements GameState {
         gc.setFill(UIUtils.BORDER);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 26));
         gc.setTextAlign(TextAlignment.CENTER);
-        gc.fillText("MISSION REWARD EARNED: +" + missionReward + " COINS", x + w / 2.0, footY + 40);
+        gc.fillText("任务奖励：+" + missionReward + " 金币", x + w / 2.0, footY + 40);
+    }
+
+    private UIUtils.NeoBtn btnRetry() {
+        double w = 400, h = 80;
+        double x = Config.LOGICAL_WIDTH * 0.3 - w / 2.0;
+        double y = 650;
+        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.YELLOW, "再跑一次 (R)", 28);
+    }
+
+    private UIUtils.NeoBtn btnGhost() {
+        double w = 400, h = 80;
+        double x = Config.LOGICAL_WIDTH * 0.3 - w / 2.0;
+        double y = 750;
+        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.CYAN, "挑战影子 (G)", 28);
     }
 
     private UIUtils.NeoBtn btnMenu() {
         double w = 400, h = 80;
         double x = Config.LOGICAL_WIDTH * 0.3 - w / 2.0;
-        double y = 650;
-        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.YELLOW, "BACK TO MENU", 28);
+        double y = 850;
+        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.WHITE, "返回菜单", 28);
     }
 }

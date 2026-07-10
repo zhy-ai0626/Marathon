@@ -128,13 +128,13 @@ public class UIUtils {
         gc.setLineWidth(5.0);
         
         gc.setTextAlign(TextAlignment.LEFT);
-        gc.strokeText("MADE BY GROUP 12", 30, footerY + footerH / 2 + 10);
+        gc.strokeText("第 12 组制作", 30, footerY + footerH / 2 + 10);
         gc.setFill(YELLOW);
-        gc.fillText("MADE BY GROUP 12", 30, footerY + footerH / 2 + 10);
+        gc.fillText("第 12 组制作", 30, footerY + footerH / 2 + 10);
         
         gc.setTextAlign(TextAlignment.RIGHT);
-        gc.strokeText("RUNNING GAVE ME A SECOND LIFE.", W - 30, footerY + footerH / 2 + 10);
+        gc.strokeText("奔跑给了我第二次生命。", W - 30, footerY + footerH / 2 + 10);
         gc.setFill(WHITE);
-        gc.fillText("RUNNING GAVE ME A SECOND LIFE.", W - 30, footerY + footerH / 2 + 10);
+        gc.fillText("奔跑给了我第二次生命。", W - 30, footerY + footerH / 2 + 10);
     }
 }

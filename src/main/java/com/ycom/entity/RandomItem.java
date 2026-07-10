@@ -7,8 +7,6 @@ import com.ycom.event.RevivalCollectedEvent;
 import com.ycom.event.ScoreMultiplierActivatedEvent;
 import javafx.scene.paint.Color;
 
-import java.util.concurrent.ThreadLocalRandom;
-
 public final class RandomItem extends Collectible {
     public RandomItem(double x, double y, double z) {
         super(ObjectKind.RANDOM_ITEM, x, y, z,
@@ -19,7 +17,8 @@ public final class RandomItem extends Collectible {
     @Override
     protected void onPickedUpBy(GameObject player, EntityUpdateContext context) {
         long playerId = player.id;
-        double roll = ThreadLocalRandom.current().nextDouble();
+        // Drawn from the world's seeded stream so daily runs stay deterministic.
+        double roll = context.world().random().nextDouble();
         double magnetLimit = Config.RANDOM_ITEM_MAGNET_CHANCE;
         double boostLimit = magnetLimit + Config.RANDOM_ITEM_BOOST_CHANCE;
         double revivalLimit = boostLimit + Config.RANDOM_ITEM_REVIVAL_CHANCE;

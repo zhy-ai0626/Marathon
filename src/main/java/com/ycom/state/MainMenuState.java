@@ -18,6 +18,7 @@ public class MainMenuState implements GameState {
     private final InputSystem input;
 
     private double time = 0.0;
+    private com.ycom.core.GameMode selectedMode = com.ycom.core.GameMode.TARGET_RUN;
 
     public MainMenuState(GameStateManager gsm, Canvas canvas, InputSystem input) {
         this.gsm = gsm;
@@ -43,12 +44,19 @@ public class MainMenuState implements GameState {
         boolean clicked = input.isMouseJustClicked();
 
         if (clicked) {
-            if (btnEasy().contains(mx, my)) startGame(Config.Difficulty.EASY);
+            if (btnMode().contains(mx, my)) selectedMode = selectedMode.next();
+            else if (selectedMode != com.ycom.core.GameMode.DAILY && btnTheme().contains(mx, my)) {
+                com.ycom.theme.TrackTheme next = com.ycom.theme.TrackTheme
+                        .fromId(com.ycom.settings.SettingsService.get().selectedTheme).next();
+                com.ycom.settings.SettingsService.update(s -> s.withSelectedTheme(next.name()));
+            }
+            else if (btnEasy().contains(mx, my)) startGame(Config.Difficulty.EASY);
             else if (btnMedium().contains(mx, my)) startGame(Config.Difficulty.MEDIUM);
             else if (btnHard().contains(mx, my)) startGame(Config.Difficulty.HARD);
             else if (Session.isLoggedIn() && btnShop().contains(mx, my)) gsm.setState(StateId.SHOP);
             else if (btnInstruction().contains(mx, my)) gsm.setState(StateId.INSTRUCTION);
             else if (btnLeaderboard().contains(mx, my)) gsm.setState(StateId.LEADERBOARD);
+            else if (btnSettings().contains(mx, my)) gsm.setState(StateId.SETTINGS);
             else if (btnIdentity().contains(mx, my)) {
                 if (!Session.isGuest()) Session.logout();
                 gsm.setState(StateId.LOGIN);
@@ -59,7 +67,7 @@ public class MainMenuState implements GameState {
     private void startGame(Config.Difficulty diff) {
         GameState state = gsm.getState(StateId.PLAYING);
         if (state instanceof PlayingState playingState) {
-            playingState.resetGame(diff);
+            playingState.resetGame(diff, selectedMode);
         }
         gsm.setState(StateId.PLAYING);
     }
@@ -72,6 +80,8 @@ public class MainMenuState implements GameState {
         drawTitle(gc);
 
         // 4. Buttons
+        UIUtils.drawNeoButton(gc, input, btnMode());
+        UIUtils.drawNeoButton(gc, input, btnTheme());
         UIUtils.drawNeoButton(gc, input, btnEasy());
         UIUtils.drawNeoButton(gc, input, btnMedium());
         UIUtils.drawNeoButton(gc, input, btnHard());
@@ -82,10 +92,50 @@ public class MainMenuState implements GameState {
             UIUtils.drawNeoButton(gc, input, btnShop());
         }
         UIUtils.drawNeoButton(gc, input, btnIdentity());
+        UIUtils.drawNeoButton(gc, input, btnSettings());
 
         drawUserInfo(gc);
+        if (selectedMode == com.ycom.core.GameMode.DAILY) {
+            drawDailyInfo(gc);
+        }
 
         gc.setTextAlign(TextAlignment.LEFT);
+    }
+
+    /** Today's challenge card: UTC date, time until reset, and today's personal best. */
+    private void drawDailyInfo(GraphicsContext gc) {
+        java.time.LocalDate today = com.ycom.core.DailySeed.todayUtc();
+        long minutesLeft = java.time.Duration.between(
+                java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC),
+                today.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC)).toMinutes();
+        com.ycom.core.DailyChallengeStore.Entry best =
+                com.ycom.core.DailyChallengeStore.shared().bestFor(today);
+
+        double w = 640, h = 210;
+        double x = Config.LOGICAL_WIDTH - w - 40;
+        double y = 430;
+
+        gc.setFill(UIUtils.BORDER);
+        gc.fillRect(x + 8, y + 8, w, h);
+        gc.setFill(UIUtils.WHITE);
+        gc.fillRect(x, y, w, h);
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(5.0);
+        gc.strokeRect(x, y, w, h);
+
+        double cx = x + w / 2.0;
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.setFill(UIUtils.BORDER);
+        gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 28));
+        gc.fillText("每日挑战  " + today + "  (UTC)", cx, y + 50);
+        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 24));
+        gc.fillText(String.format("%02d 小时 %02d 分后重置", minutesLeft / 60, minutesLeft % 60), cx, y + 98);
+        String pb = best == null
+                ? "今天还没有挑战记录"
+                : "今日最佳：" + best.score() + " 分  |  " + best.distance() + " 米";
+        gc.fillText(pb, cx, y + 142);
+        gc.setFont(Font.font("Arial", FontWeight.BOLD, 18));
+        gc.fillText("所有玩家使用同一赛道，不影响普通最高分", cx, y + 184);
     }
 
     private void drawTitle(GraphicsContext gc) {
@@ -98,9 +148,9 @@ public class MainMenuState implements GameState {
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 28));
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(6.0);
-        gc.strokeText("SELECT DIFFICULTY", cx, cy);
+        gc.strokeText("选择难度", cx, cy);
         gc.setFill(UIUtils.WHITE);
-        gc.fillText("SELECT DIFFICULTY", cx, cy);
+        gc.fillText("选择难度", cx, cy);
         gc.setTextAlign(TextAlignment.LEFT);
     }
 
@@ -108,7 +158,7 @@ public class MainMenuState implements GameState {
         if (Session.isGuest()) return;
         Account acc = Session.current();
         
-        String info = String.format("%s | Coins: %d | Caps: %d", acc.getUsername(), acc.getCoins(), acc.getCapsules());
+        String info = String.format("%s | 金币：%d | 胶囊：%d", acc.getUsername(), acc.getCoins(), acc.getCapsules());
         Font font = Font.font("Courier New", FontWeight.BOLD, 18);
         
         Text textHelper = new Text(info);
@@ -137,24 +187,39 @@ public class MainMenuState implements GameState {
     }
 
     // Button definitions
-    private UIUtils.NeoBtn btnEasy() { return new UIUtils.NeoBtn(90, 500, 400, 75, UIUtils.CYAN, "EASY", 32); }
-    private UIUtils.NeoBtn btnMedium() { return new UIUtils.NeoBtn(90, 590, 400, 75, UIUtils.YELLOW, "MEDIUM", 32); }
-    private UIUtils.NeoBtn btnHard() { return new UIUtils.NeoBtn(90, 680, 400, 75, UIUtils.RED, "HARD", 32); }
+    private UIUtils.NeoBtn btnMode() {
+        return new UIUtils.NeoBtn(90, 355, 400, 60, UIUtils.PINK, "模式：" + selectedMode.label, 24);
+    }
+    /** Cycles the selected visual theme; Daily mode shows the fixed theme of the day instead. */
+    private UIUtils.NeoBtn btnTheme() {
+        String text = selectedMode == com.ycom.core.GameMode.DAILY
+                ? "今日主题：" + com.ycom.theme.TrackTheme.dailyTheme(com.ycom.core.DailySeed.today()).label()
+                : "主题：" + com.ycom.theme.TrackTheme.fromId(
+                        com.ycom.settings.SettingsService.get().selectedTheme).label();
+        return new UIUtils.NeoBtn(Config.LOGICAL_WIDTH - 440, 355, 400, 60, UIUtils.WHITE, text, 18);
+    }
+    private UIUtils.NeoBtn btnEasy() { return new UIUtils.NeoBtn(90, 500, 400, 75, UIUtils.CYAN, "简单", 32); }
+    private UIUtils.NeoBtn btnMedium() { return new UIUtils.NeoBtn(90, 590, 400, 75, UIUtils.YELLOW, "普通", 32); }
+    private UIUtils.NeoBtn btnHard() { return new UIUtils.NeoBtn(90, 680, 400, 75, UIUtils.RED, "困难", 32); }
     
     private UIUtils.NeoBtn btnInstruction() { 
-        return new UIUtils.NeoBtn(90, 780, 240, 60, UIUtils.WHITE, "HOW TO PLAY", 22);
+        return new UIUtils.NeoBtn(90, 780, 240, 60, UIUtils.WHITE, "玩法说明", 22);
     }
     
     private UIUtils.NeoBtn btnLeaderboard() {
-        return new UIUtils.NeoBtn(90, 855, 400, 60, UIUtils.GREEN, "LEADERBOARD", 22);
+        return new UIUtils.NeoBtn(90, 855, 400, 60, UIUtils.GREEN, "排行榜", 22);
     }
 
     private UIUtils.NeoBtn btnShop() {
-        return new UIUtils.NeoBtn(350, 780, 140, 60, UIUtils.WHITE, "SHOP", 22); 
+        return new UIUtils.NeoBtn(350, 780, 140, 60, UIUtils.WHITE, "商店", 22); 
     }
     
-    private UIUtils.NeoBtn btnIdentity() { 
-        String text = Session.isGuest() ? "LOGIN" : "LOGOUT";
-        return new UIUtils.NeoBtn(15, 0, 144, 48, UIUtils.PINK, text, 18); 
+    private UIUtils.NeoBtn btnIdentity() {
+        String text = Session.isGuest() ? "登录" : "退出";
+        return new UIUtils.NeoBtn(15, 0, 144, 48, UIUtils.PINK, text, 18);
+    }
+
+    private UIUtils.NeoBtn btnSettings() {
+        return new UIUtils.NeoBtn(15, 58, 144, 48, UIUtils.CYAN, "设置", 18);
     }
 }

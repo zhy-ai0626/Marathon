@@ -8,7 +8,7 @@ import com.ycom.entity.GameObject;
 import com.ycom.entity.Player;
 import com.ycom.render.RenderFrame;
 import com.ycom.render.RenderSnapshot;
-import com.ycom.system.InputSystem;
+import com.ycom.system.ActionInput;
 import com.ycom.core.Config;
 import com.ycom.event.EventBus;
 
@@ -29,17 +29,30 @@ public class GameWorld {
     private final List<GameObject> newObjects = new ArrayList<>();
     private volatile RenderFrame renderFrame;
     private EntityUpdateContext context;
+    private java.util.Random gameplayRandom = new java.util.Random();
 
     public GameWorld() {
         player = new Player();
         renderFrame = RenderFrame.initial(RenderSnapshot.from(player));
     }
 
+    /** Shared random stream for in-world gameplay rolls (e.g. random items). */
+    public java.util.Random random() {
+        return gameplayRandom;
+    }
+
+    /** Replaces the gameplay stream with a seeded one for deterministic runs. */
+    public void setRandom(java.util.Random random) {
+        if (random != null) {
+            this.gameplayRandom = random;
+        }
+    }
+
     public void addObject(GameObject obj) {
         newObjects.add(obj);
     }
 
-    public void update(double worldDt, double fixedDt, InputSystem input, EventBus eventBus) {
+    public void update(double worldDt, double fixedDt, ActionInput input, EventBus eventBus) {
         context = new EntityUpdateContext(input, eventBus, player, fixedDt, this);
         objects.addAll(newObjects);
         newObjects.clear();

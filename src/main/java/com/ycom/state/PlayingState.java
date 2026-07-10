@@ -22,47 +22,125 @@ import com.ycom.resource.AudioManager;
  * revival prompt UI, and handing the finished run to {@link PlayerProfile}.
  */
 public class PlayingState implements GameState {
+    private static final java.util.concurrent.atomic.AtomicLong SESSION_IDS =
+            new java.util.concurrent.atomic.AtomicLong();
+
     private final GameStateManager gsm;
     private final Canvas canvas;
     private final InputSystem input;
     private final PlayerProfile profile;
+    private final com.ycom.core.SnapshotChannel snapshots;
+
+    // Read by the render/debug side while the physics thread restarts runs.
+    private volatile long sessionId = -1L;
+    private volatile long currentSeed = 0L;
 
     private volatile javafx.scene.Cursor currentCursor = javafx.scene.Cursor.DEFAULT;
 
     private GameSession session;
     private RenderSystem renderSystem;
     private Config.Difficulty currentDifficulty = Config.DEFAULT_DIFFICULTY;
+    private com.ycom.core.GameMode currentMode = com.ycom.core.GameMode.TARGET_RUN;
     private boolean awaitingRevival = false;
     private boolean settled = false;
     private GameResult pendingResult = null;
 
-    // 死亡升天动画
-    private static final double DEATH_DURATION = 3.5;
-    private boolean dyingAnimation = false;
-    private double deathTimer = 0.0;
-    private boolean isWin = false;
+    private com.ycom.replay.ReplayRecorder recorder;
+    private com.ycom.replay.GhostTrace ghostTrace;
+    private com.ycom.replay.Replay ghostRequest;
+    private volatile com.ycom.replay.Replay lastReplay;
+    private com.ycom.theme.TrackTheme currentTheme = com.ycom.theme.TrackTheme.CLASSIC_UKIYO_E;
 
-    public PlayingState(GameStateManager gsm, Canvas canvas, InputSystem input, PlayerProfile profile) {
+    // 死亡升天动画（时序逻辑在 DeathSequence，可脱离 JavaFX 测试）
+    private final DeathSequence deathSequence = new DeathSequence();
+
+    private final com.ycom.core.ResumeCountdown resumeCountdown = new com.ycom.core.ResumeCountdown();
+    private final com.ycom.core.TutorialController tutorial = new com.ycom.core.TutorialController();
+    private boolean tutorialActive = false;
+    // Set from the FX thread on window focus loss; consumed on the physics thread.
+    private volatile boolean autoPauseRequested = false;
+
+    public PlayingState(GameStateManager gsm, Canvas canvas, InputSystem input, PlayerProfile profile,
+                        com.ycom.core.SnapshotChannel snapshots) {
         this.gsm = gsm;
         this.canvas = canvas;
         this.input = input;
         this.profile = profile;
+        this.snapshots = snapshots;
+    }
+
+    /** Monotonic id of the current run; tags snapshots so stale ones are rejected. */
+    public long sessionId() {
+        return sessionId;
+    }
+
+    /** Seed of the current run's course, for the debug overlay. */
+    public long currentSeed() {
+        return currentSeed;
     }
 
     public void resetGame() {
-        resetGame(currentDifficulty);
+        resetGame(currentDifficulty, currentMode);
     }
 
     public void resetGame(Config.Difficulty difficulty) {
+        resetGame(difficulty, currentMode);
+    }
+
+    public void resetGame(Config.Difficulty difficulty, com.ycom.core.GameMode mode) {
         currentDifficulty = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
-        renderSystem = new RenderSystem(canvas, profile.selectedSkin());
+        currentMode = mode == null ? com.ycom.core.GameMode.TARGET_RUN : mode;
+        com.ycom.replay.Replay ghostReplay = ghostRequest;
+        ghostRequest = null;
+        if (ghostReplay == null && currentMode == com.ycom.core.GameMode.DAILY) {
+            // A ghost only makes sense on the same course: same date + rules + difficulty.
+            ghostReplay = com.ycom.replay.ReplayStore.shared().bestDaily(
+                    com.ycom.core.DailySeed.todayUtc().toString(),
+                    com.ycom.core.DailySeed.RULES_VERSION,
+                    currentDifficulty.name());
+        }
+        // Pre-compute the ghost before the live session exists: the ghost
+        // re-simulation resets the static TimeManager, so they must not overlap.
+        ghostTrace = ghostReplay == null ? null : com.ycom.replay.ReplayPlayer.simulate(ghostReplay).trace();
+        currentTheme = currentMode == com.ycom.core.GameMode.DAILY
+                ? com.ycom.theme.TrackTheme.dailyTheme(com.ycom.core.DailySeed.today())
+                : com.ycom.theme.TrackTheme.fromId(com.ycom.settings.SettingsService.get().selectedTheme);
+        AudioManager.setThemeBgm(currentTheme.definition().bgmFile());
+        renderSystem = new RenderSystem(canvas, profile.selectedSkin(), currentTheme);
         boolean headStart = profile.tryConsumeHeadStart();
-        session = new GameSession(currentDifficulty, profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
+        if (ghostReplay != null) {
+            // Racing a ghost replays the recorded course seed exactly.
+            session = new GameSession(currentDifficulty, currentMode, ghostReplay.header().seed(),
+                    profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
+        } else if (currentMode == com.ycom.core.GameMode.DAILY) {
+            // Everyone in the world shares today's UTC course.
+            session = new GameSession(currentDifficulty, currentMode, com.ycom.core.DailySeed.today(),
+                    profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
+        } else {
+            session = new GameSession(currentDifficulty, currentMode, profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
+        }
+        boolean daily = currentMode == com.ycom.core.GameMode.DAILY;
+        recorder = new com.ycom.replay.ReplayRecorder(session.seed(), currentMode.name(),
+                currentDifficulty.name(), currentTheme.name(), profile.selectedSkin().id(),
+                daily ? com.ycom.core.DailySeed.todayUtc().toString() : null,
+                daily ? com.ycom.core.DailySeed.RULES_VERSION : null,
+                headStart, profile.coins(), profile.capsules());
+        currentSeed = session.seed();
+        sessionId = SESSION_IDS.incrementAndGet();
+        com.ycom.util.GameLog.info(
+                "Run start: version=%s session=%d seed=%d mode=%s difficulty=%s theme=%s",
+                Config.GAME_VERSION, sessionId, currentSeed,
+                currentMode.name(), currentDifficulty.name(), currentTheme.name());
         awaitingRevival = false;
         settled = false;
         pendingResult = null;
-        dyingAnimation = false;
-        deathTimer = 0.0;
+        deathSequence.cancel();
+        resumeCountdown.cancel();
+        autoPauseRequested = false;
+        tutorialActive = !com.ycom.settings.SettingsService.get().tutorialCompleted;
+        if (tutorialActive) {
+            tutorial.start();
+        }
     }
 
     @Override
@@ -80,28 +158,56 @@ public class PlayingState implements GameState {
 
     @Override
     public void update(double dt) {
-        if (dyingAnimation) {
-            deathTimer += dt;
-            if (deathTimer >= DEATH_DURATION) {
-                dyingAnimation = false;
+        if (deathSequence.isActive()) {
+            autoPauseRequested = false;
+            deathSequence.update(dt);
+            // The skippable check short-circuits so player input is not
+            // consumed (polled away) during the initial grace period.
+            boolean skip = deathSequence.isSkippable()
+                    && (input.isMouseJustClicked() || input.pollFirstJustPressed() != null);
+            if (deathSequence.isFinished() || skip) {
+                deathSequence.cancel();
                 gsm.setState(StateId.GAMEOVER, pendingResult);
             }
             return;
         }
         if (awaitingRevival) {
+            autoPauseRequested = false;
             handleRevivalPrompt();
             return;
         }
-        if (input.isKeyJustPressed(KeyCode.P) || input.isKeyJustPressed(KeyCode.ESCAPE)) {
+        if (autoPauseRequested) {
+            autoPauseRequested = false;
+            AudioManager.pauseBGM();
+            gsm.setState(StateId.PAUSED);
+            return;
+        }
+        if (resumeCountdown.isActive()) {
+            resumeCountdown.update(dt);
+            if (input.isActionJustPressed(com.ycom.settings.GameAction.PAUSE)) {
+                resumeCountdown.cancel();
+                AudioManager.pauseBGM();
+                gsm.setState(StateId.PAUSED);
+            }
+            return;
+        }
+        if (tutorialActive) {
+            updateTutorial(dt);
+            return;
+        }
+        if (input.isActionJustPressed(com.ycom.settings.GameAction.PAUSE)) {
             AudioManager.pauseBGM();
             gsm.setState(StateId.PAUSED);
             return;
         }
 
+        if (recorder != null) {
+            recorder.sample(input, session.ticks());
+        }
         session.update(dt, input);
         AudioManager.setBgmRate(TimeManager.getAudioRate());
 
-        if (session.isWinReached() && !dyingAnimation && !awaitingRevival) {
+        if (session.isWinReached() && !deathSequence.isActive() && !awaitingRevival) {
             finishRun(true);
         }
     }
@@ -119,11 +225,9 @@ public class PlayingState implements GameState {
         PlayerProfile.RunSettlement settlement = settleOnce();
         pendingResult = new GameResult(session.score(), win, settlement.newHighScore(),
                 session.missions(), session.missionRewardCoins());
-        isWin = win;
         AudioManager.stopBGM();
         AudioManager.playSfx(win ? "win" : "ascension");
-        dyingAnimation = true;
-        deathTimer = 0.0;
+        deathSequence.begin(win);
     }
 
     /**
@@ -131,6 +235,44 @@ public class PlayingState implements GameState {
      * once. Called on pause-quit and application shutdown so a run abandoned
      * mid-way still keeps its coins.
      */
+    /**
+     * Arms the 3-2-1-GO countdown so the world stays frozen for a beat when
+     * play resumes (pause menu, focus-loss auto-pause, revive).
+     */
+    public void beginResumeCountdown() {
+        if (session == null || deathSequence.isActive() || awaitingRevival) {
+            return;
+        }
+        resumeCountdown.start();
+        AudioManager.playBGM();
+    }
+
+    /** Called from the FX thread when the window loses focus. */
+    public void requestAutoPause() {
+        autoPauseRequested = true;
+    }
+
+    private void updateTutorial(double dt) {
+        if (input.isActionJustPressed(com.ycom.settings.GameAction.PAUSE)) {
+            AudioManager.pauseBGM();
+            gsm.setState(StateId.PAUSED);
+            return;
+        }
+        tutorial.update(dt);
+        if (tutorial.isAwaitingAction()) {
+            for (com.ycom.settings.GameAction action : com.ycom.settings.GameAction.values()) {
+                if (input.isActionJustPressed(action) && tutorial.onAction(action)) {
+                    break;
+                }
+            }
+        }
+        if (tutorial.isFinished()) {
+            tutorialActive = false;
+            com.ycom.settings.SettingsService.update(s -> s.withTutorialCompleted(true));
+            beginResumeCountdown();
+        }
+    }
+
     public void abandonRun() {
         if (session == null || settled) {
             return;
@@ -143,15 +285,86 @@ public class PlayingState implements GameState {
             return new PlayerProfile.RunSettlement(false);
         }
         settled = true;
+        saveReplay();
+        if (currentMode == com.ycom.core.GameMode.DAILY) {
+            return settleDailyRun();
+        }
         // Mission rewards are paid on top of the wallet at settlement time.
         return profile.settleRun(session.score(),
                 session.coins() + session.missionRewardCoins(),
                 session.capsules());
     }
 
+    /**
+     * Daily runs never touch the normal high score: the score goes to the
+     * independent daily board and the settlement's "new best" flag means
+     * "new daily personal best" instead. Coins and capsules still settle.
+     */
+    private PlayerProfile.RunSettlement settleDailyRun() {
+        boolean dailyBest = com.ycom.core.DailyChallengeStore.shared().record(
+                new com.ycom.core.DailyChallengeStore.Entry(
+                        com.ycom.core.DailySeed.todayUtc().toString(),
+                        session.seed(),
+                        session.score(),
+                        session.distanceMeters(),
+                        session.missionsCompletedCount(),
+                        session.reviveUsed(),
+                        profile.username()));
+        profile.settleRun(0,
+                session.coins() + session.missionRewardCoins(),
+                session.capsules());
+        return new PlayerProfile.RunSettlement(dailyBest);
+    }
+
+    /**
+     * Persists the finished run's replay exactly once and remembers it so the
+     * game-over screen can offer "race this run" as a ghost.
+     */
+    private void saveReplay() {
+        if (recorder == null || session == null) {
+            return;
+        }
+        com.ycom.replay.Replay replay = recorder.finish(
+                session.ticks(), session.score(), session.distanceMeters());
+        recorder = null;
+        lastReplay = replay;
+        com.ycom.replay.ReplayStore.shared().save(replay);
+    }
+
+    /** The replay of the most recently settled run, or {@code null}. */
+    public com.ycom.replay.Replay lastReplay() {
+        return lastReplay;
+    }
+
+    /** Restarts on the recorded run's exact seed with its ghost overlaid. */
+    public void resetGameAgainstGhost(com.ycom.replay.Replay replay) {
+        if (replay == null) {
+            resetGame();
+            return;
+        }
+        ghostRequest = replay;
+        resetGame(parseDifficulty(replay.header().difficulty()), parseMode(replay.header().mode()));
+    }
+
+    private static Config.Difficulty parseDifficulty(String raw) {
+        try {
+            return Config.Difficulty.valueOf(raw);
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            return Config.DEFAULT_DIFFICULTY;
+        }
+    }
+
+    private static com.ycom.core.GameMode parseMode(String raw) {
+        try {
+            return com.ycom.core.GameMode.valueOf(raw);
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            return com.ycom.core.GameMode.TARGET_RUN;
+        }
+    }
+
     @Override
     public void render() {
-        com.ycom.core.PhysicsSnapshot snap = com.ycom.app.GameLoop.snapshotRef.get();
+        com.ycom.core.PhysicsSnapshot snap = snapshots.latest(sessionId);
         if (snap == null) return;
         if (renderSystem != null && session != null) {
             renderSystem.render(snap, session.particles());
@@ -162,17 +375,128 @@ public class PlayingState implements GameState {
             scene.setCursor(currentCursor);
         }
 
-        if (dyingAnimation) {
+        if (deathSequence.isActive()) {
             drawDeathAnimation();
         }
         if (awaitingRevival) {
             drawRevivalPrompt();
         }
+        if (!deathSequence.isActive() && !awaitingRevival && resumeCountdown.isActive()) {
+            drawResumeCountdown();
+        } else if (tutorialActive && !deathSequence.isActive() && !awaitingRevival) {
+            drawTutorial();
+        }
+    }
+
+    private void drawTutorial() {
+        GraphicsContext gc = canvas.getGraphicsContext2D();
+        double w = Config.LOGICAL_WIDTH;
+        double h = Config.LOGICAL_HEIGHT;
+
+        gc.setFill(Color.rgb(0, 0, 0, 0.55));
+        gc.fillRect(0, 0, w, h);
+
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 64));
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(10.0);
+        gc.strokeText("教程", w / 2.0, h * 0.22);
+        gc.setFill(UIUtils.YELLOW);
+        gc.fillText("教程", w / 2.0, h * 0.22);
+
+        com.ycom.core.TutorialController.Step step = tutorial.currentStep();
+        if (step != null) {
+            if (tutorial.showingAck()) {
+                gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 120));
+                gc.setLineWidth(12.0);
+                gc.strokeText("很好！", w / 2.0, h * 0.55);
+                gc.setFill(UIUtils.GREEN);
+                gc.fillText("很好！", w / 2.0, h * 0.55);
+            } else {
+                StringBuilder keys = new StringBuilder();
+                for (javafx.scene.input.KeyCode k
+                        : com.ycom.settings.SettingsService.get().keyBindings.keysFor(step.action)) {
+                    if (keys.length() > 0) {
+                        keys.append(" 或 ");
+                    }
+                    keys.append(keyName(k));
+                }
+                gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 84));
+                gc.setLineWidth(10.0);
+                gc.strokeText("按 " + keys, w / 2.0, h * 0.50);
+                gc.setFill(UIUtils.WHITE);
+                gc.fillText("按 " + keys, w / 2.0, h * 0.50);
+
+                gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 48));
+                gc.setLineWidth(7.0);
+                gc.strokeText(step.label, w / 2.0, h * 0.60);
+                gc.setFill(UIUtils.CYAN);
+                gc.fillText(step.label, w / 2.0, h * 0.60);
+            }
+        }
+
+        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 32));
+        gc.setLineWidth(5.0);
+        String progress = "第 " + tutorial.stepNumber() + " / " + tutorial.stepCount() + " 步";
+        gc.strokeText(progress, w / 2.0, h * 0.88);
+        gc.setFill(UIUtils.WHITE);
+        gc.fillText(progress, w / 2.0, h * 0.88);
+        gc.setTextAlign(TextAlignment.LEFT);
+    }
+
+    private String keyName(KeyCode key) {
+        if (key == null) return "-";
+        return switch (key) {
+            case LEFT -> "左方向";
+            case RIGHT -> "右方向";
+            case UP -> "上方向";
+            case DOWN -> "下方向";
+            case SPACE -> "空格";
+            case ESCAPE -> "Esc";
+            case ENTER -> "回车";
+            case BACK_SPACE -> "退格";
+            case TAB -> "Tab";
+            default -> key.getName();
+        };
+    }
+
+    private void drawResumeCountdown() {
+        String rawText = resumeCountdown.displayText();
+        if (rawText == null) {
+            return;
+        }
+        boolean goStep = "GO!".equals(rawText);
+        String text = goStep ? "开始！" : rawText;
+        GraphicsContext gc = canvas.getGraphicsContext2D();
+        double w = Config.LOGICAL_WIDTH;
+        double h = Config.LOGICAL_HEIGHT;
+
+        gc.setFill(Color.rgb(0, 0, 0, 0.45));
+        gc.fillRect(0, 0, w, h);
+
+        // Number pops in large and settles as the step elapses.
+        double pop = 1.0 + 0.30 * Math.max(0.0, 1.0 - resumeCountdown.stepProgress() * 4.0);
+        double fontSize = (goStep ? 180.0 : 240.0) * pop;
+
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, fontSize));
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(14.0);
+        gc.strokeText(text, w / 2.0, h / 2.0 + fontSize * 0.30);
+        gc.setFill(goStep ? UIUtils.GREEN : UIUtils.YELLOW);
+        gc.fillText(text, w / 2.0, h / 2.0 + fontSize * 0.30);
+
+        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 34));
+        gc.setLineWidth(6.0);
+        gc.strokeText("准备", w / 2.0, h * 0.28);
+        gc.setFill(UIUtils.WHITE);
+        gc.fillText("准备", w / 2.0, h * 0.28);
+        gc.setTextAlign(TextAlignment.LEFT);
     }
 
     private void drawDeathAnimation() {
         GraphicsContext gc = canvas.getGraphicsContext2D();
-        double t = Math.min(1.0, deathTimer / DEATH_DURATION);
+        double t = deathSequence.progress();
         double W = Config.LOGICAL_WIDTH;
         double H = Config.LOGICAL_HEIGHT;
 
@@ -219,10 +543,20 @@ public class PlayingState implements GameState {
         gc.setLineWidth(8.0);
         gc.setStroke(Color.rgb(110, 0, 0));
         gc.setFill(Color.rgb(255, 215, 0));
-        String text = isWin ? "YOU WIN!" : "YOU CAN'T OUTRUN ME!";
+        String text = deathSequence.isWin() ? "胜利！" : "你跑不过我！";
         gc.strokeText(text, W / 2.0, H * 0.22);
         gc.fillText(text, W / 2.0, H * 0.22);
         gc.setGlobalAlpha(1.0);
+
+        if (deathSequence.isSkippable()) {
+            gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 28));
+            gc.setLineWidth(5.0);
+            gc.setStroke(Color.rgb(60, 0, 0));
+            gc.setFill(Color.rgb(255, 255, 255, 0.9));
+            String hint = "按任意键跳过";
+            gc.strokeText(hint, W / 2.0, H * 0.92);
+            gc.fillText(hint, W / 2.0, H * 0.92);
+        }
         gc.setTextAlign(TextAlignment.LEFT);
     }
 
@@ -232,41 +566,42 @@ public class PlayingState implements GameState {
 
         double mx = input.getMouseX();
         double my = input.getMouseY();
-        boolean overCapsule = capsuleAvail && capsuleButton().contains(mx, my);
-        boolean overCoin = coinAvail && coinButton().contains(mx, my);
-        boolean overQuit = quitButton().contains(mx, my);
+        boolean overCapsule = capsuleAvail && REVIVE_LAYOUT.capsuleButton().contains(mx, my);
+        boolean overCoin = coinAvail && REVIVE_LAYOUT.coinButton().contains(mx, my);
+        boolean overQuit = REVIVE_LAYOUT.quitButton().contains(mx, my);
         currentCursor = (overCapsule || overCoin || overQuit) ? javafx.scene.Cursor.HAND : javafx.scene.Cursor.DEFAULT;
 
-        if (input.isKeyJustPressed(KeyCode.Y) && capsuleAvail) {
-            handleUseCapsuleRevive();
-            return;
-        }
-        if (input.isKeyJustPressed(KeyCode.C)) {
-            handleCoinRevive();
-            return;
-        }
-        if (input.isKeyJustPressed(KeyCode.N) || input.isKeyJustPressed(KeyCode.ESCAPE)) {
-            handleQuitToMenu();
-            return;
-        }
-        if (input.isMouseJustClicked()) {
-            if (overCapsule) { handleUseCapsuleRevive(); return; }
-            if (overCoin) { handleCoinRevive(); return; }
-            if (overQuit) { handleQuitToMenu(); }
+        RevivePanelLayout.Choice choice = RevivePanelLayout.decide(capsuleAvail,
+                input.isKeyJustPressed(KeyCode.Y), input.isKeyJustPressed(KeyCode.C),
+                input.isKeyJustPressed(KeyCode.N) || input.isKeyJustPressed(KeyCode.ESCAPE),
+                input.isMouseJustClicked(), overCapsule, overCoin, overQuit);
+        switch (choice) {
+            case CAPSULE -> handleUseCapsuleRevive();
+            case COIN -> handleCoinRevive();
+            case QUIT -> handleQuitToMenu();
+            case NONE -> { }
         }
     }
 
     private void handleUseCapsuleRevive() {
         if (session.reviveWithCapsule()) {
+            if (recorder != null) {
+                recorder.markRevive(true, session.ticks());
+            }
             resetReviveCursor();
             awaitingRevival = false;
+            beginResumeCountdown();
         }
     }
 
     private void handleCoinRevive() {
         if (session.reviveWithCoins()) {
+            if (recorder != null) {
+                recorder.markRevive(false, session.ticks());
+            }
             resetReviveCursor();
             awaitingRevival = false;
+            beginResumeCountdown();
         }
     }
 
@@ -280,25 +615,9 @@ public class PlayingState implements GameState {
         currentCursor = javafx.scene.Cursor.DEFAULT;
     }
 
-    private static final double REVIVE_PANEL_W = 760.0;
-    private static final double REVIVE_PANEL_H = 820.0;
-    private static final double REVIVE_BTN_W = 660.0;
-    private static final double REVIVE_BTN_H = 108.0;
-    private static final double REVIVE_BTN_GAP = 18.0;
-    private static final double REVIVE_BTN_FIRST_Y_OFFSET = 340.0;
-
-    private double revivePanelX() { return (Config.LOGICAL_WIDTH - REVIVE_PANEL_W) / 2.0; }
-    private double revivePanelY() { return (Config.LOGICAL_HEIGHT - REVIVE_PANEL_H) / 2.0; }
-
-    private ButtonRect capsuleButton() { return reviveButtonRect(0); }
-    private ButtonRect coinButton() { return reviveButtonRect(1); }
-    private ButtonRect quitButton() { return reviveButtonRect(2); }
-
-    private ButtonRect reviveButtonRect(int idx) {
-        double x = (Config.LOGICAL_WIDTH - REVIVE_BTN_W) / 2.0;
-        double y = revivePanelY() + REVIVE_BTN_FIRST_Y_OFFSET + idx * (REVIVE_BTN_H + REVIVE_BTN_GAP);
-        return new ButtonRect(x, y, REVIVE_BTN_W, REVIVE_BTN_H);
-    }
+    // Geometry and input priority live in RevivePanelLayout (testable without JavaFX).
+    private static final RevivePanelLayout REVIVE_LAYOUT =
+            new RevivePanelLayout(Config.LOGICAL_WIDTH, Config.LOGICAL_HEIGHT);
 
     private void drawRevivalPrompt() {
         GraphicsContext gc = canvas.getGraphicsContext2D();
@@ -326,48 +645,48 @@ public class PlayingState implements GameState {
 
     // ---------- panel ----------
     private void drawRevivePanel(GraphicsContext gc) {
-        double x = revivePanelX();
-        double y = revivePanelY();
+        double x = REVIVE_LAYOUT.panelX();
+        double y = REVIVE_LAYOUT.panelY();
 
         // Solid black shadow
         gc.setFill(UIUtils.BORDER);
-        gc.fillRect(x + 10, y + 10, REVIVE_PANEL_W, REVIVE_PANEL_H);
+        gc.fillRect(x + 10, y + 10, RevivePanelLayout.PANEL_W, RevivePanelLayout.PANEL_H);
 
         // Solid panel fill
         gc.setFill(UIUtils.CYAN);
-        gc.fillRect(x, y, REVIVE_PANEL_W, REVIVE_PANEL_H);
+        gc.fillRect(x, y, RevivePanelLayout.PANEL_W, RevivePanelLayout.PANEL_H);
 
         // Thick black border
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(6.0);
-        gc.strokeRect(x, y, REVIVE_PANEL_W, REVIVE_PANEL_H);
+        gc.strokeRect(x, y, RevivePanelLayout.PANEL_W, RevivePanelLayout.PANEL_H);
     }
 
     // ---------- title ----------
     private void drawReviveTitle(GraphicsContext gc) {
         double cx = Config.LOGICAL_WIDTH / 2.0;
-        double y = revivePanelY() + 80.0;
+        double y = REVIVE_LAYOUT.panelY() + 80.0;
 
         gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 48));
         gc.setTextAlign(TextAlignment.CENTER);
 
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(8.0);
-        gc.strokeText("CONTINUE?", cx, y);
+        gc.strokeText("继续奔跑？", cx, y);
         gc.setFill(UIUtils.YELLOW);
-        gc.fillText("CONTINUE?", cx, y);
+        gc.fillText("继续奔跑？", cx, y);
     }
 
     // ---------- HUD cards ----------
     private void drawHudCards(GraphicsContext gc) {
-        double y = revivePanelY() + 220;
+        double y = REVIVE_LAYOUT.panelY() + 220;
         double cardW = 320, cardH = 90, gap = 24;
         double totalW = cardW * 2 + gap;
         double startX = (Config.LOGICAL_WIDTH - totalW) / 2.0;
 
-        drawHudCard(gc, startX, y, cardW, cardH, "Score",
+        drawHudCard(gc, startX, y, cardW, cardH, "得分",
                 String.valueOf(session.score()), Color.web("#5DB4FF"), null, true);
-        drawHudCard(gc, startX + cardW + gap, y, cardW, cardH, "Coins",
+        drawHudCard(gc, startX + cardW + gap, y, cardW, cardH, "金币",
                 String.valueOf(session.coins()), Color.web("#FFC73B"),
                 "coin", false);
     }
@@ -417,35 +736,35 @@ public class PlayingState implements GameState {
 
     // ---------- buttons ----------
     private void drawCapsuleButton(GraphicsContext gc, boolean avail, int count) {
-        ButtonRect r = capsuleButton();
-        String text = avail ? "USE CAPSULE (" + count + ")" : "NO CAPSULES";
+        RevivePanelLayout.ButtonRect r = REVIVE_LAYOUT.capsuleButton();
+        String text = avail ? "使用胶囊（" + count + "）" : "没有胶囊";
         Color bg = avail ? UIUtils.PINK : Color.GRAY;
-        UIUtils.drawNeoButton(gc, input, new UIUtils.NeoBtn(r.x, r.y, r.w, r.h, bg, text, 28));
+        UIUtils.drawNeoButton(gc, input, new UIUtils.NeoBtn(r.x(), r.y(), r.w(), r.h(), bg, text, 28));
     }
 
     private void drawCoinButton(GraphicsContext gc, boolean avail, int cost) {
-        ButtonRect r = coinButton();
-        String text = "USE COINS";
+        RevivePanelLayout.ButtonRect r = REVIVE_LAYOUT.coinButton();
+        String text = "使用金币";
         if (cost != Integer.MAX_VALUE) {
-            text += " (" + cost + ")";
-            if (!avail) text += " - NEED MORE";
+            text += "（" + cost + "）";
+            if (!avail) text += " 金币不足";
         } else {
-            text = "COIN REVIVE MAXED";
+            text = "金币复活已达上限";
         }
         Color bg = avail ? UIUtils.YELLOW : Color.GRAY;
-        UIUtils.drawNeoButton(gc, input, new UIUtils.NeoBtn(r.x, r.y, r.w, r.h, bg, text, 28));
+        UIUtils.drawNeoButton(gc, input, new UIUtils.NeoBtn(r.x(), r.y(), r.w(), r.h(), bg, text, 28));
     }
 
     private void drawQuitButton(GraphicsContext gc) {
-        ButtonRect r = quitButton();
-        UIUtils.drawNeoButton(gc, input, new UIUtils.NeoBtn(r.x, r.y, r.w, r.h, UIUtils.WHITE, "GIVE UP", 28));
+        RevivePanelLayout.ButtonRect r = REVIVE_LAYOUT.quitButton();
+        UIUtils.drawNeoButton(gc, input, new UIUtils.NeoBtn(r.x(), r.y(), r.w(), r.h(), UIUtils.WHITE, "放弃", 28));
     }
 
     // ---------- footer ----------
     private void drawReviveFooter(GraphicsContext gc) {
-        double y = revivePanelY() + REVIVE_PANEL_H - 32;
+        double y = REVIVE_LAYOUT.panelY() + RevivePanelLayout.PANEL_H - 32;
         double cx = Config.LOGICAL_WIDTH / 2.0;
-        String text = "TIP: COLLECT COINS TO RUN FURTHER!";
+        String text = "提示：收集金币，跑得更远！";
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 20));
         gc.setTextAlign(TextAlignment.CENTER);
         gc.setStroke(UIUtils.BORDER);
@@ -455,18 +774,14 @@ public class PlayingState implements GameState {
         gc.fillText(text, cx, y);
     }
 
-    private record ButtonRect(double x, double y, double w, double h) {
-        boolean contains(double px, double py) {
-            return px >= x && px <= x + w && py >= y && py <= y + h;
-        }
-    }
-
     public boolean isPhysicsUpdating() {
-        return !dyingAnimation && !awaitingRevival;
+        return !deathSequence.isActive() && !awaitingRevival && !resumeCountdown.isActive();
     }
 
     public com.ycom.core.PhysicsSnapshot createPhysicsSnapshot() {
         if (session == null) return null;
-        return session.snapshot(dyingAnimation, awaitingRevival, deathTimer);
+        com.ycom.replay.GhostTrace.Sample ghost =
+                ghostTrace == null ? null : ghostTrace.at(session.ticks());
+        return session.snapshot(deathSequence.isActive(), awaitingRevival, deathSequence.timerSeconds(), ghost);
     }
 }

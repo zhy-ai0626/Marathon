@@ -5,8 +5,8 @@ public class Config {
     public static final double LOGICAL_WIDTH = 1920.0;
     // 逻辑屏幕高度，用于统一缩放比例和UI布局
     public static final double LOGICAL_HEIGHT = 1080.0;
-    // 全局开关：是否在右上角显示实时帧率
-    public static boolean SHOW_FPS = true;
+    // 当前游戏版本号，用于启动日志与调试信息面板
+    public static final String GAME_VERSION = "2.0.0";
 
     // 固定时间步长（秒），目前为1/60秒，即60帧每秒，保证物理和逻辑更新的稳定性
     public static final double FIXED_TIMESTEP_SECONDS = 1.0 / 60.0;
@@ -219,11 +219,11 @@ public class Config {
     // 游戏难度枚举定义
     public enum Difficulty {
         // 简单难度参数配置
-        EASY("Easy", 0.90, 15.5, 5.5, 0.16, 0.12, 0.06, 0.05, 0.05, 0.10, 45.0, 0.05, 0.02, 0.04),
+        EASY("简单", 0.90, 15.5, 5.5, 0.16, 0.12, 0.06, 0.05, 0.05, 0.10, 45.0, 0.05, 0.02, 0.04),
         // 中等难度参数配置
-        MEDIUM("Medium", 1.00, 14.0, 5.0, 0.24, 0.18, 0.14, 0.04, 0.04, 0.22, 25.0, 0.04, 0.015, 0.03),
+        MEDIUM("普通", 1.00, 14.0, 5.0, 0.24, 0.18, 0.14, 0.04, 0.04, 0.22, 25.0, 0.04, 0.015, 0.03),
         // 困难难度参数配置
-        HARD("Hard", 1.15, 12.0, 4.0, 0.30, 0.24, 0.22, 0.03, 0.03, 0.36, 8.0, 0.03, 0.01, 0.02);
+        HARD("困难", 1.15, 12.0, 4.0, 0.30, 0.24, 0.22, 0.03, 0.03, 0.36, 8.0, 0.03, 0.01, 0.02);
 
         // 难度显示的名称
         public final String label;

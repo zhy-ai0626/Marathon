@@ -5,8 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,14 +13,13 @@ import java.util.Map;
 /**
  * File-backed registry of all {@link Account}s.
  *
- * <p>Persists one account per line in {@code accounts.dat} (in
- * {@code ~/.marathon_runner}, overridable via the {@code ycom.data.dir}
- * system property) as 8 {@code ;}-separated fields:
- * {@code username;passwordHash;coins;capsules;highScore;ownedSkins;selectedSkin;headStarts}.
- * Loading tolerates legacy 4/5-field lines and plaintext passwords
- * (migrated to PBKDF2 hashes on first successful login) and skips
- * malformed lines instead of failing. Saves write a {@code .bak} backup
- * first. Also enforces the username/password validation rules used at
+ * <p>Persists accounts in the versioned JSON store {@code accounts.json}
+ * (in {@code ~/.marathon_runner}, overridable via the {@code ycom.data.dir}
+ * system property). Loading first runs {@link SaveMigration}, which
+ * converts a legacy semicolon-delimited {@code accounts.dat} (4/5/8-field
+ * lines, plaintext passwords upgraded to PBKDF2 on first successful
+ * login) into JSON exactly once. Saves are atomic and keep a {@code .bak}
+ * backup. Also enforces the username/password validation rules used at
  * registration.
  */
 public class AccountStore {
@@ -32,8 +29,7 @@ public class AccountStore {
     public static final int MAX_PASSWORD = 32;
 
     private static final Path DIR = resolveDataDir();
-    private static final Path FILE = DIR.resolve("accounts.dat");
-    private static final Path BACKUP = DIR.resolve("accounts.dat.bak");
+    private static final SaveMigration SAVE_FILE = new SaveMigration(DIR);
     private static final Path LAST_USER_FILE = DIR.resolve("last_user.txt");
 
     private static final Map<String, Account> accounts = new LinkedHashMap<>();
@@ -50,37 +46,9 @@ public class AccountStore {
     public static synchronized void load() {
         accounts.clear();
         loaded = true;
-        if (!Files.exists(FILE)) {
-            return;
-        }
-        try {
-            List<String> lines = Files.readAllLines(FILE, StandardCharsets.UTF_8);
-            for (int i = 0; i < lines.size(); i++) {
-                String line = lines.get(i).trim();
-                if (line.isEmpty()) continue;
-                String[] parts = line.split(";", -1);
-                if (parts.length != 4 && parts.length != 5 && parts.length != 8) {
-                    System.err.println("AccountStore: skipped malformed line " + (i + 1));
-                    continue;
-                }
-                try {
-                    int high = parts.length >= 5 ? Integer.parseInt(parts[4]) : 0;
-                    Account acc = new Account(
-                            parts[0],
-                            parts[1],
-                            Integer.parseInt(parts[2]),
-                            Integer.parseInt(parts[3]),
-                            high);
-                    if (parts.length == 8) {
-                        acc.restoreExtras(parts[5], parts[6], Integer.parseInt(parts[7]));
-                    }
-                    accounts.put(acc.getUsername(), acc);
-                } catch (NumberFormatException ex) {
-                    System.err.println("AccountStore: skipped line " + (i + 1) + " (bad number)");
-                }
-            }
-        } catch (IOException ex) {
-            System.err.println("AccountStore: load failed - " + ex.getMessage());
+        SAVE_FILE.migrateIfNeeded();
+        for (Account acc : SAVE_FILE.loadAccounts()) {
+            accounts.put(acc.getUsername(), acc);
         }
     }
 
@@ -112,20 +80,7 @@ public class AccountStore {
     }
 
     public static synchronized void save() {
-        try {
-            Files.createDirectories(DIR);
-            if (Files.exists(FILE)) {
-                Files.copy(FILE, BACKUP, StandardCopyOption.REPLACE_EXISTING);
-            }
-            List<String> lines = new ArrayList<>(accounts.size());
-            for (Account a : accounts.values()) {
-                lines.add(a.getUsername() + ";" + a.getPasswordHash() + ";" + a.getCoins() + ";" + a.getCapsules() + ";" + a.getHighScore()
-                        + ";" + a.ownedSkinsCsv() + ";" + a.getSelectedSkinId() + ";" + a.getHeadStarts());
-            }
-            Files.write(FILE, lines, StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            System.err.println("AccountStore: save failed - " + ex.getMessage());
-        }
+        SAVE_FILE.saveAccounts(accounts.values());
     }
 
     public static synchronized void saveLastUsername(String username) {

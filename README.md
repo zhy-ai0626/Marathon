@@ -2,6 +2,9 @@
 
 An endless 3D perspective runner game built entirely in JavaFX. Experience high-speed dodging, collecting, and survival in a dynamically generated 3D world with a unique Ukiyo-e aesthetic!
 
+**Version 2.0.0** — see [CHANGELOG.md](CHANGELOG.md) for what's new and
+[docs/v2/ARCHITECTURE.md](docs/v2/ARCHITECTURE.md) for the technical deep dive.
+
 ## Gameplay Overview
 
 **"You Can't Outrun Me!"** is a fast-paced infinite runner where players must navigate a continuously generating 3-lane track.
@@ -16,6 +19,11 @@ An endless 3D perspective runner game built entirely in JavaFX. Experience high-
 - **Shop**: Spend earned coins on revival capsules, five character skins, and Head Start boosts (a speed burst at the start of the next run).
 - **Revive System**: After dying, spend a revival capsule or coins (escalating cost ladder) to continue the run with brief invincibility.
 - **Optimized Rendering**: A custom-built 3D projection engine runs on the JavaFX Canvas, with physics on a fixed-timestep background thread and interpolated render snapshots for smooth motion.
+- **Game Modes**: ENDLESS (chapter-based pacing, no forced win), TARGET RUN (classic 10,000-point win) and DAILY CHALLENGE (one fixed seed per UTC day — everyone races the same track and theme).
+- **Flow Combo**: Near-misses, coin streaks and boosted smashes build a flow meter with a score multiplier; getting hit resets it.
+- **Replay & Ghost**: Every run records its seed and inputs — watch your best run back, or race against its translucent ghost.
+- **Themes**: Three visual worlds — Classic Ukiyo-e, Neon City (Tokyo night) and Subway (procedural tunnel); presentation-only, fairness untouched.
+- **Tutorial & Settings**: A guided first-run tutorial (replayable), plus persisted settings for volumes, fullscreen, UI scale, key rebinding, color-blind assist and a developer debug overlay (FPS percentiles, tick metrics, seed/session info).
 
 ### Screenshots
 
@@ -42,10 +50,14 @@ YCOM/
 │   │   │       ├── core/        # Game configurations and Time management
 │   │   │       ├── entity/      # Core game objects (Player, Coin, Obstacle, pickups)
 │   │   │       ├── event/       # EventBus for decoupled cross-system communication
-│   │   │       ├── render/      # 3D projection math, Cameras, and custom ObjectRenderers
+│   │   │       ├── render/      # 3D projection math, Cameras, custom ObjectRenderers, DebugOverlay
+│   │   │       ├── replay/      # Replay recording/playback and ghost traces
 │   │   │       ├── resource/    # AssetManager & AudioManager for textures and SFX
-│   │   │       ├── state/       # Game state machine (Login, Menu, Playing, GameOver, Shop, Leaderboard)
+│   │   │       ├── settings/    # GameSettings model, JSON repository, SettingsService
+│   │   │       ├── state/       # Game state machine (Login, Menu, Playing, GameOver, Shop, Settings)
 │   │   │       ├── system/      # Logic Systems (Session, Render, Collision, Input, Spawner, Missions)
+│   │   │       ├── theme/       # TrackTheme visual definitions
+│   │   │       ├── util/        # GameLog lightweight logging
 │   │   │       └── world/       # GameWorld state container holding active entities
 │   │   └── resources/
 │   │       └── assets/          # Static assets (packaged into the final executable Jar)
@@ -53,8 +65,11 @@ YCOM/
 │   │           └── textures/    # UI and 3D object textures (.png, .jpg)
 │   │               └── runners/ # Sprite sheets for character running animations
 │   └── test/
-│       └── java/                # JUnit 5 unit tests (account, render math, core systems)
+│       └── java/                # JUnit 5 unit tests (185 tests + 3 stress tests)
+├── docs/v2/                     # Architecture, implementation plan, progress log
+├── packaging/                   # jpackage installer scripts (macOS/Linux + Windows)
 ├── pom.xml                      # Maven build configuration and dependencies
+├── CHANGELOG.md                 # Release notes
 └── README.md                    # Project documentation
 ```
 
@@ -62,19 +77,38 @@ YCOM/
 
 ## Build, Run & Test
 
-Requires JDK 21+ and Maven (JavaFX 23 is pulled in as a Maven dependency).
+Requires JDK 21+ (JavaFX 23 is pulled in as a Maven dependency). The Maven
+Wrapper is included — no system Maven needed.
 
 ```bash
-mvn javafx:run     # launch the game
-mvn test           # run the JUnit 5 unit test suite
-mvn verify         # tests + JaCoCo coverage report (target/site/jacoco)
+./mvnw javafx:run      # launch the game
+./mvnw test            # run the JUnit 5 unit test suite (185 tests)
+./mvnw test -Pstress   # 100,000-seed track reachability stress suite
+./mvnw verify          # tests + JaCoCo coverage report (target/site/jacoco)
 ```
 
-Player accounts are stored in `~/.marathon_runner/accounts.dat`, one account
-per line with 8 semicolon-separated fields
-(`username;passwordHash;coins;capsules;highScore;ownedSkins;selectedSkin;headStarts`).
-Passwords are stored as PBKDF2 hashes; legacy plaintext records are migrated
-automatically on the next successful login.
+### Native installers (jpackage)
+
+```bash
+bash packaging/build-installer.sh                                  # macOS .dmg / Linux app-image
+powershell -ExecutionPolicy Bypass -File packaging\build-installer.ps1   # Windows .msi (needs WiX)
+```
+
+Both scripts stage the application jar and its runtime dependencies via the
+`installer` Maven profile and bundle a Java runtime with `jpackage`; the
+installer lands in `dist/` (gitignored). Each installer must be built on its
+own platform — jpackage cannot cross-build.
+
+### Saved data
+
+All player data lives in `~/.marathon_runner/` as versioned JSON
+(`schemaVersion` field, automatic forward migration, newer-schema files are
+never overwritten): account profiles, `settings.json`, and recorded replays.
+Passwords are stored as PBKDF2 hashes. Legacy 1.0 `accounts.dat` files
+(8 semicolon-separated fields per line —
+`username;passwordHash;coins;capsules;highScore;ownedSkins;selectedSkin;headStarts`)
+are migrated automatically, and old plaintext passwords are upgraded on the
+next successful login.
 
 ---
 
@@ -216,5 +250,8 @@ classDiagram
 - **Session Encapsulation**: One `GameSession` object wires the world, spawning, collisions, score and effects for a single run — states above it only start, snapshot, and settle runs.
 - **Secure Accounts**: Passwords are salted and hashed with PBKDF2; the store loads legacy files tolerantly and upgrades old plaintext records on login.
 - **Chunk-Based Level Generation**: The endless track is assembled from a weighted library of 30 hand-designed chunks (obstacle patterns, coin arcs, pickup drops, sweeping obstacles) gated by difficulty and elapsed time, so runs stay varied but fair.
-- **Mission System**: A `MissionService` subscribes to gameplay events on the EventBus and draws 3 of 5 mission templates per run — no gameplay system knows missions exist, keeping the feature fully decoupled and unit-testable.
-- **Unit-Tested Core**: The projection math, score/coin economy, effect lifecycle, revive rules, mission logic, password hashing and account persistence are covered by a headless JUnit 5 suite with JaCoCo coverage reporting.
+- **Mission System**: A `MissionService` subscribes to gameplay events on the EventBus and draws 3 missions from a 12+ template pool per run — no gameplay system knows missions exist, keeping the feature fully decoupled and unit-testable.
+- **Deterministic Generation**: A run's seed fully determines chunks, pickups and events, enabling daily challenges, exact replay re-simulation and a 100k-seed reachability stress validator.
+- **Session-Tagged Snapshots**: The physics→render handoff (`SnapshotChannel`) tags every snapshot with the run's sessionId, so quick restarts can never render a stale frame; catch-up burst limiting keeps the game responsive under sustained overload.
+- **Loop Observability**: Both loops publish p50/p95/p99 frame-time percentiles and over-budget counts to a toggleable debug overlay; `GameLog` records run seeds and rate-limited overrun warnings without per-frame spam.
+- **Unit-Tested Core**: The projection math, score/coin economy, effect lifecycle, revive rules, mission logic, difficulty curve, chunk validation, determinism, replay codec, settings persistence, password hashing and account migration are covered by a headless JUnit 5 suite (185 tests) with JaCoCo coverage reporting.

@@ -1,9 +1,12 @@
 package com.ycom.account;
 
+import com.ycom.util.Json;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,18 +34,33 @@ class AccountStoreTest {
         Files.createDirectories(DATA_DIR);
         Files.deleteIfExists(DATA_DIR.resolve("accounts.dat"));
         Files.deleteIfExists(DATA_DIR.resolve("accounts.dat.bak"));
+        Files.deleteIfExists(DATA_DIR.resolve("accounts.dat.migrated"));
+        Files.deleteIfExists(DATA_DIR.resolve("accounts.json"));
+        Files.deleteIfExists(DATA_DIR.resolve("accounts.json.bak"));
         AccountStore.load();
+    }
+
+    /** Reads {@code passwordHash} for {@code username} straight from accounts.json. */
+    private static String storedHash(String username) throws Exception {
+        Map<String, Object> root = Json.parseObject(
+                Files.readString(DATA_DIR.resolve("accounts.json")));
+        for (Object entry : Json.getList(root, "accounts")) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> obj = (Map<String, Object>) entry;
+            if (username.equals(Json.getString(obj, "username", null))) {
+                return Json.getString(obj, "passwordHash", null);
+            }
+        }
+        return null;
     }
 
     @Test
     void registerStoresHashedPasswordNotPlaintext() throws Exception {
         AccountStore.register("alice", "secret123");
-        List<String> lines = Files.readAllLines(DATA_DIR.resolve("accounts.dat"));
-        assertEquals(1, lines.size());
-        String[] parts = lines.get(0).split(";", -1);
-        assertEquals("alice", parts[0]);
-        assertTrue(PasswordHasher.isHashed(parts[1]), "password must be stored hashed");
-        assertNotEquals("secret123", parts[1]);
+        String hash = storedHash("alice");
+        assertNotNull(hash);
+        assertTrue(PasswordHasher.isHashed(hash), "password must be stored hashed");
+        assertNotEquals("secret123", hash);
     }
 
     @Test
@@ -83,8 +101,7 @@ class AccountStoreTest {
         assertNotNull(acc, "legacy plaintext account must still log in");
         assertEquals(50, acc.getCoins());
 
-        List<String> lines = Files.readAllLines(DATA_DIR.resolve("accounts.dat"));
-        String storedHash = lines.get(0).split(";", -1)[1];
+        String storedHash = storedHash("legacyuser");
         assertTrue(PasswordHasher.isHashed(storedHash), "legacy record must be migrated to hash");
         assertNotNull(AccountStore.authenticate("legacyuser", "oldplaintext"));
         assertNull(AccountStore.authenticate("legacyuser", "wrong"));
