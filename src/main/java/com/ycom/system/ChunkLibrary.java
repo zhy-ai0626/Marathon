@@ -417,6 +417,34 @@ public final class ChunkLibrary {
             true, true, false
     );
 
+    public static final Chunk BRANCH_GATES_TRIPLE = new Chunk(
+            "BRANCH_GATES_TRIPLE",
+            ALL_DIFF,
+            20.0,
+            18,
+            10.0,
+            buildBranchGatesTriple(),
+            false, true, false
+    );
+
+    public static final Chunk RISK_REWARD_GATE = new Chunk(
+            "RISK_REWARD_GATE",
+            MED_HARD,
+            16.0,
+            15,
+            25.0,
+            List.of(
+                    new EntitySpec(4.0, 0, EntityType.LANE_BLOCK),
+                    new EntitySpec(6.0, -1, EntityType.JUMP_OBSTACLE),
+                    new EntitySpec(8.0, -1, EntityType.COIN),
+                    new EntitySpec(10.0, -1, EntityType.COIN),
+                    new EntitySpec(12.0, -1, EntityType.COIN),
+                    new EntitySpec(14.0, -1, EntityType.COIN),
+                    new EntitySpec(8.0, 1, EntityType.COIN)
+            ),
+            false, true, false
+    );
+
     public static final List<Chunk> ALL = List.of(
             MIXED_SAFE_ROW,
             COIN_HIGHWAY_3LANE,
@@ -447,7 +475,9 @@ public final class ChunkLibrary {
             DOUBLE_SWEEPER,
             SWEEPER_COIN_RUSH,
             RAMP_RIDGE_RUN,
-            HURDLE_RHYTHM
+            HURDLE_RHYTHM,
+            BRANCH_GATES_TRIPLE,
+            RISK_REWARD_GATE
     );
 
     private static List<EntitySpec> buildCoinHighway() {
@@ -516,6 +546,17 @@ public final class ChunkLibrary {
                 list.add(new EntitySpec(8.0 + i * 2.0, lane, EntityType.COIN));
             }
         }
+        return list;
+    }
+
+    private static List<EntitySpec> buildBranchGatesTriple() {
+        List<EntitySpec> list = new ArrayList<>();
+        list.add(new EntitySpec(4.0, -1, EntityType.SLIDE_OBSTACLE));
+        addSlideLine(list, 4.0, -1);
+        list.add(new EntitySpec(4.0, 0, EntityType.JUMP_OBSTACLE));
+        addJumpArc(list, 4.0, 0);
+        list.add(new EntitySpec(6.0, 1, EntityType.COIN));
+        list.add(new EntitySpec(12.0, 1, EntityType.COIN));
         return list;
     }
 

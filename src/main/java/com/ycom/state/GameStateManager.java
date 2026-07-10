@@ -20,16 +20,17 @@ public class GameStateManager {
     private Map<StateId, GameState> states = new EnumMap<>(StateId.class);
     private volatile GameState currentState;
 
-    public GameStateManager(Canvas canvas, InputSystem input) {
+    public GameStateManager(Canvas canvas, InputSystem input, com.ycom.core.SnapshotChannel snapshots) {
         PlayerProfile profile = new PlayerProfile();
         states.put(StateId.LOGIN, new LoginState(this, canvas, input));
         states.put(StateId.MENU, new MainMenuState(this, canvas, input));
         states.put(StateId.INSTRUCTION, new InstructionState(this, canvas, input));
         states.put(StateId.SHOP, new ShopState(this, canvas, input, profile));
         states.put(StateId.LEADERBOARD, new LeaderboardState(this, canvas, input));
-        states.put(StateId.PLAYING, new PlayingState(this, canvas, input, profile));
+        states.put(StateId.PLAYING, new PlayingState(this, canvas, input, profile, snapshots));
         states.put(StateId.GAMEOVER, new GameOverState(this, canvas, input, profile));
         states.put(StateId.PAUSED, new PausedState(this, canvas, input));
+        states.put(StateId.SETTINGS, new SettingsState(this, canvas, input));
 
         setState(StateId.LOGIN);
     }

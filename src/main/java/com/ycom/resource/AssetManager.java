@@ -47,6 +47,7 @@ public class AssetManager {
         loadImage("menu_bg", "主界面背景.png");
         loadImage("game_over_bg", "终界面.png");
         loadImage("road_texture", "road_texture.jpg");
+        loadImage("bg_neon_city", "东京夜景.jpg");
         loadImage("ukiyo_building", "ukiyo_building.jpg");
         
         String[] sceneries = {"pagoda", "sakura", "bldg_torii", "bldg_castle", "bldg_lantern", "bldg_shop", "bldg_bamboo", "bldg_pine", "bldg_kitsune", "bldg_bell"};

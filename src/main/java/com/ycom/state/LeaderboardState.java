@@ -69,9 +69,9 @@ public class LeaderboardState implements GameState {
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(10.0);
         gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 76.0));
-        gc.strokeText("LEADERBOARD", Config.LOGICAL_WIDTH / 2.0, 110.0);
+        gc.strokeText("排行榜", Config.LOGICAL_WIDTH / 2.0, 110.0);
         gc.setFill(UIUtils.YELLOW);
-        gc.fillText("LEADERBOARD", Config.LOGICAL_WIDTH / 2.0, 110.0);
+        gc.fillText("排行榜", Config.LOGICAL_WIDTH / 2.0, 110.0);
 
         drawBoard(gc);
 
@@ -104,17 +104,17 @@ public class LeaderboardState implements GameState {
         gc.setFill(UIUtils.YELLOW);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 26));
         gc.setTextAlign(TextAlignment.CENTER);
-        gc.fillText("RANK", rankX, y + 44);
+        gc.fillText("排名", rankX, y + 44);
         gc.setTextAlign(TextAlignment.LEFT);
-        gc.fillText("RUNNER", nameX, y + 44);
+        gc.fillText("玩家", nameX, y + 44);
         gc.setTextAlign(TextAlignment.RIGHT);
-        gc.fillText("HIGH SCORE", scoreX, y + 44);
+        gc.fillText("最高分", scoreX, y + 44);
 
         if (top.isEmpty()) {
             gc.setFill(UIUtils.BORDER);
             gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 28));
             gc.setTextAlign(TextAlignment.CENTER);
-            gc.fillText("NO SCORES YET - BE THE FIRST TO RUN!",
+            gc.fillText("暂无成绩，快来创造第一条记录！",
                     x + w / 2.0, y + headerH + 120.0);
             return;
         }
@@ -136,13 +136,13 @@ public class LeaderboardState implements GameState {
             gc.setTextAlign(TextAlignment.CENTER);
             gc.fillText(String.valueOf(i + 1), rankX, rowY + 40);
             gc.setTextAlign(TextAlignment.LEFT);
-            gc.fillText(acc.getUsername() + (isMe ? "  (YOU)" : ""), nameX, rowY + 40);
+            gc.fillText(acc.getUsername() + (isMe ? "  （你）" : ""), nameX, rowY + 40);
             gc.setTextAlign(TextAlignment.RIGHT);
             gc.fillText(String.valueOf(acc.getHighScore()), scoreX, rowY + 40);
         }
     }
 
     private UIUtils.NeoBtn btnBack() {
-        return new UIUtils.NeoBtn(80.0, 880.0, 240.0, 72.0, UIUtils.WHITE, "BACK", 30);
+        return new UIUtils.NeoBtn(80.0, 880.0, 240.0, 72.0, UIUtils.WHITE, "返回", 30);
     }
 }

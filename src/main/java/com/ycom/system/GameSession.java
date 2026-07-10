@@ -1,7 +1,9 @@
 package com.ycom.system;
 
 import com.ycom.core.Config;
+import com.ycom.core.GameMode;
 import com.ycom.core.PhysicsSnapshot;
+import com.ycom.core.RunRng;
 import com.ycom.core.TimeManager;
 import com.ycom.entity.EntityUpdateContext;
 import com.ycom.event.EventBus;
@@ -28,34 +30,85 @@ public class GameSession {
     private final ParticleSystem particleSystem;
     private final ReviveService reviveService;
     private final com.ycom.system.mission.MissionService missionService;
+    private final FlowSystem flowSystem;
+    private final NearMissDetector nearMissDetector;
+    private final GameMode mode;
+    private final long seed;
     private boolean pendingHeadStart;
+    private boolean reviveUsed;
+    private int ticks;
+
+    public GameSession(Config.Difficulty difficulty, int startingCoins, int startingCapsules, boolean headStart, Runnable onPlayerDied) {
+        this(difficulty, GameMode.TARGET_RUN, startingCoins, startingCapsules, headStart, onPlayerDied);
+    }
+
+    /** Non-daily runs draw a fresh master seed; the run itself is still fully seeded. */
+    public GameSession(Config.Difficulty difficulty, GameMode mode, int startingCoins, int startingCapsules, boolean headStart, Runnable onPlayerDied) {
+        this(difficulty, mode, new java.util.Random().nextLong(), startingCoins, startingCapsules, headStart, onPlayerDied);
+    }
 
     /**
+     * @param seed         master seed for this run — every gameplay random
+     *                     stream (spawning, missions, item rolls, particles)
+     *                     derives from it, so equal seeds reproduce the run
      * @param headStart    when true the run opens with a speed boost (a
      *                     consumed HEAD START item from the shop)
      * @param onPlayerDied invoked (on the physics thread) when a fatal hit is
      *                     confirmed; the caller decides between offering a
      *                     revive and ending the run
      */
-    public GameSession(Config.Difficulty difficulty, int startingCoins, int startingCapsules, boolean headStart, Runnable onPlayerDied) {
+    public GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules, boolean headStart, Runnable onPlayerDied) {
+        this(difficulty, mode, seed, startingCoins, startingCapsules, headStart, onPlayerDied, false);
+    }
+
+    /**
+     * @param isolatedMissionHistory when true the session rolls missions from
+     *                               a private, memory-less history so offline
+     *                               ghost re-simulations never mutate the
+     *                               shared anti-repeat history of live runs
+     */
+    public GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules, boolean headStart, Runnable onPlayerDied, boolean isolatedMissionHistory) {
+        this.mode = mode == null ? GameMode.TARGET_RUN : mode;
+        this.seed = seed;
+        RunRng rng = new RunRng(seed);
         TimeManager.reset(difficulty);
         eventBus = new EventBus();
         world = new GameWorld();
-        spawnSystem = new SpawnSystem(world, difficulty);
+        world.setRandom(rng.stream("gameplay"));
+        spawnSystem = new SpawnSystem(world, difficulty, rng.stream("spawn"));
         scoreSystem = new ScoreSystem(eventBus, world.getPlayer());
         effectSystem = new EffectSystem();
         collisionSystem = new CollisionSystem(world, eventBus);
-        particleSystem = new ParticleSystem();
+        particleSystem = new ParticleSystem(rng.stream("particles"));
         reviveService = new ReviveService();
-        missionService = new com.ycom.system.mission.MissionService(eventBus);
+        missionService = isolatedMissionHistory
+                ? new com.ycom.system.mission.MissionService(eventBus, rng.stream("missions"))
+                : com.ycom.system.mission.MissionService.seededShared(eventBus, rng.stream("missions"));
+        flowSystem = new FlowSystem(eventBus);
+        nearMissDetector = new NearMissDetector(world, eventBus);
         scoreSystem.setCoins(startingCoins);
         world.getPlayer().setRevivalCount(startingCapsules);
         pendingHeadStart = headStart;
         RunEventHandlers.register(eventBus, world, particleSystem, effectSystem, onPlayerDied);
     }
 
+    /** Master seed of this run (shown in debug overlay, recorded in replays). */
+    public long seed() {
+        return seed;
+    }
+
+    /** Number of fixed physics ticks simulated so far (the replay time base). */
+    public int ticks() {
+        return ticks;
+    }
+
+    /** The live player entity (read-only use, e.g. replay ghost sampling). */
+    public com.ycom.entity.Player player() {
+        return world.getPlayer();
+    }
+
     /** Advances the whole simulation by one fixed physics step. */
-    public void update(double dt, InputSystem input) {
+    public void update(double dt, ActionInput input) {
         if (pendingHeadStart) {
             // Applied on the first tick (not in the constructor) so the
             // effect starts with a fully wired update context.
@@ -70,9 +123,13 @@ public class GameSession {
         effectSystem.update(dt, new EntityUpdateContext(input, eventBus, world.getPlayer(), dt, world));
         spawnSystem.update(world.getPlayer().getZ());
         collisionSystem.update();
+        nearMissDetector.update();
+        flowSystem.update(dt);
+        scoreSystem.setFlowMultiplier(flowSystem.multiplier());
         scoreSystem.update(worldDt, world.getPlayer().getZ());
         particleSystem.update(worldDt, world.getPlayer().getZ());
         missionService.update(world.getPlayer().getZ(), scoreSystem.getScore());
+        ticks++;
     }
 
     /** The three random missions of this run (immutable list). */
@@ -103,8 +160,26 @@ public class GameSession {
         return world.getPlayer().revivalCount();
     }
 
+    /** Whole meters travelled this run (the daily-board distance). */
+    public int distanceMeters() {
+        return (int) world.getPlayer().getZ();
+    }
+
+    /** Number of missions completed so far this run. */
+    public int missionsCompletedCount() {
+        int done = 0;
+        for (com.ycom.system.mission.Mission m : missionService.missions()) {
+            if (m.isCompleted()) done++;
+        }
+        return done;
+    }
+
     public boolean isWinReached() {
-        return scoreSystem.getScore() >= Config.GAME_WIN_SCORE;
+        return mode.winReached(scoreSystem.getScore());
+    }
+
+    public GameMode mode() {
+        return mode;
     }
 
     public ParticleSystem particles() {
@@ -132,15 +207,30 @@ public class GameSession {
     }
 
     public boolean reviveWithCapsule() {
-        return reviveService.useCapsule(world.getPlayer(), world, eventBus, effectSystem);
+        boolean revived = reviveService.useCapsule(world.getPlayer(), world, eventBus, effectSystem);
+        reviveUsed |= revived;
+        return revived;
     }
 
     public boolean reviveWithCoins() {
-        return reviveService.useCoins(world.getPlayer(), scoreSystem, world, eventBus, effectSystem);
+        boolean revived = reviveService.useCoins(world.getPlayer(), scoreSystem, world, eventBus, effectSystem);
+        reviveUsed |= revived;
+        return revived;
+    }
+
+    /** True once any revive (capsule or coins) was accepted this run. */
+    public boolean reviveUsed() {
+        return reviveUsed;
     }
 
     /** Immutable snapshot of the simulation for the render thread. */
     public PhysicsSnapshot snapshot(boolean dyingAnimation, boolean awaitingRevival, double deathTimer) {
+        return snapshot(dyingAnimation, awaitingRevival, deathTimer, null);
+    }
+
+    /** Snapshot including the ghost pose to draw this tick ({@code null} = no ghost). */
+    public PhysicsSnapshot snapshot(boolean dyingAnimation, boolean awaitingRevival, double deathTimer,
+                                    com.ycom.replay.GhostTrace.Sample ghost) {
         return new PhysicsSnapshot(
                 world.renderFrame(),
                 scoreSystem.getScore(),
@@ -154,6 +244,11 @@ public class GameSession {
                 deathTimer,
                 particleSystem.getSnapshot(),
                 effectSystem.getSnapshot(),
-                missionService.missions());
+                missionService.missions(),
+                RunDirector.chapterAt(TimeManager.getElapsedTime()).label,
+                flowSystem.meter(),
+                flowSystem.multiplier(),
+                mode.label,
+                ghost);
     }
 }

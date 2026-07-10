@@ -51,9 +51,9 @@ public class InstructionState implements GameState {
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(10.0);
         gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 70.0));
-        gc.strokeText("HOW TO PLAY", Config.LOGICAL_WIDTH / 2.0, 100.0);
+        gc.strokeText("玩法说明", Config.LOGICAL_WIDTH / 2.0, 100.0);
         gc.setFill(UIUtils.YELLOW);
-        gc.fillText("HOW TO PLAY", Config.LOGICAL_WIDTH / 2.0, 100.0);
+        gc.fillText("玩法说明", Config.LOGICAL_WIDTH / 2.0, 100.0);
 
         drawControls(gc);
         drawItems(gc);
@@ -71,15 +71,15 @@ public class InstructionState implements GameState {
         gc.setFill(UIUtils.BORDER);
         gc.setTextAlign(TextAlignment.LEFT);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 32.0));
-        gc.fillText("STORY", x + 30.0, y + 50.0);
+        gc.fillText("故事", x + 30.0, y + 50.0);
 
         Font bodyFont = Font.font("Arial Black", FontWeight.NORMAL, 17.0);
-        String story = "You are a runner trapped on a neon city track, chased by pressure, speed, and whatever waits beyond the next stretch of road. Streets, trains, barricades, and power-ups rush toward you without warning, so survival depends on rhythm, quick lane choices, and staying calm as the run keeps getting faster.";
-        String howToPlay = "Use A/Left and D/Right to move between the three lanes.\n"
-                + "Press W/Up to jump over low obstacles,\n"
-                + "press S/Down to slide under high obstacles,\n"
-                + "press Space to pause, and press Esc or Q to return to the menu.\n"
-                + "Collect coins to raise your score and grab useful items whenever you can. Your goal is to collect as many coins as possible and reach the goal!";
+        String story = "你是一名被困在霓虹城市赛道上的跑者，身后是压力、速度，以及下一段路尽头未知的追赶。街道、列车、路障和道具会毫无预警地冲向你，想活下去就要掌握节奏、快速换道，并在速度越来越快时保持冷静。";
+        String howToPlay = "使用 A/左方向键 和 D/右方向键在三条跑道间移动。\n"
+                + "按 W/上方向键跳过低障碍，\n"
+                + "按 S/下方向键滑过高障碍，\n"
+                + "按 Space 暂停，按 Esc 或 Q 返回菜单。\n"
+                + "收集金币提高分数，尽量拾取有用道具。目标是收集更多金币并冲到终点！";
 
         double textX = x + 30.0;
         double textW = w - 60.0;
@@ -87,7 +87,7 @@ public class InstructionState implements GameState {
 
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 32.0));
         gc.setFill(UIUtils.BORDER);
-        gc.fillText("HOW TO PLAY", x + 30.0, nextY + 44.0);
+        gc.fillText("操作", x + 30.0, nextY + 44.0);
 
         drawWrappedParagraph(gc, howToPlay, textX, nextY + 78.0, textW, bodyFont, 27.0);
     }
@@ -138,14 +138,14 @@ public class InstructionState implements GameState {
         gc.setFill(UIUtils.BORDER);
         gc.setTextAlign(TextAlignment.LEFT);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 36.0));
-        gc.fillText("ITEMS", x + 30.0, y + 50.0);
+        gc.fillText("道具", x + 30.0, y + 50.0);
 
-        drawIconRow(gc, x + 30.0, y + 130.0, "coin", "Coin", "+10 score");
-        drawIconRow(gc, x + 30.0, y + 230.0, "magnet", "Magnet", "Pulls nearby coins");
-        drawIconRow(gc, x + 30.0, y + 330.0, "sprite", "Energy Drink", "Boost speed / smash");
-        drawIconRow(gc, x + 30.0, y + 430.0, "treadmill", "Book", "Double score");
-        drawIconRow(gc, x + 30.0, y + 530.0, "revival", "Capsule", "Revive once");
-        drawIconRow(gc, x + 30.0, y + 630.0, "random", "Random Box", "Random power-up");
+        drawIconRow(gc, x + 30.0, y + 130.0, "coin", "金币", "+10 分");
+        drawIconRow(gc, x + 30.0, y + 230.0, "magnet", "磁铁", "吸附近金币");
+        drawIconRow(gc, x + 30.0, y + 330.0, "sprite", "能量饮料", "加速并撞碎障碍");
+        drawIconRow(gc, x + 30.0, y + 430.0, "treadmill", "书本", "分数翻倍");
+        drawIconRow(gc, x + 30.0, y + 530.0, "revival", "胶囊", "复活一次");
+        drawIconRow(gc, x + 30.0, y + 630.0, "random", "随机箱", "随机获得道具");
     }
 
     private void drawObstacles(GraphicsContext gc) {
@@ -155,11 +155,11 @@ public class InstructionState implements GameState {
         gc.setFill(UIUtils.BORDER);
         gc.setTextAlign(TextAlignment.LEFT);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 36.0));
-        gc.fillText("OBSTACLES", x + 30.0, y + 50.0);
+        gc.fillText("障碍", x + 30.0, y + 50.0);
 
-        drawIconRow(gc, x + 30.0, y + 160.0, "obstacle_jump", "Low Block", "Jump over it");
-        drawIconRow(gc, x + 30.0, y + 320.0, "obstacle_slide", "High Block", "Slide under it");
-        drawIconRow(gc, x + 30.0, y + 480.0, "obstacle_train", "Train", "Dodge it");
+        drawIconRow(gc, x + 30.0, y + 160.0, "obstacle_jump", "低障碍", "跳过去");
+        drawIconRow(gc, x + 30.0, y + 320.0, "obstacle_slide", "高障碍", "滑过去");
+        drawIconRow(gc, x + 30.0, y + 480.0, "obstacle_train", "列车", "及时躲开");
     }
 
     private void drawIconRow(GraphicsContext gc, double x, double y, String image, String title, String body) {
@@ -198,6 +198,6 @@ public class InstructionState implements GameState {
     }
 
     private UIUtils.NeoBtn btnBack() {
-        return new UIUtils.NeoBtn(80.0, 880.0, 240.0, 72.0, UIUtils.WHITE, "BACK", 30);
+        return new UIUtils.NeoBtn(80.0, 880.0, 240.0, 72.0, UIUtils.WHITE, "返回", 30);
     }
 }

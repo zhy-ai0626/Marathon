@@ -27,8 +27,9 @@ public class PausedState implements GameState {
 
     @Override
     public void update(double dt) {
-        if (input.isKeyJustPressed(KeyCode.SPACE) || input.isKeyJustPressed(KeyCode.ESCAPE)) {
-            gsm.setState(StateId.PLAYING);
+        if (input.isKeyJustPressed(KeyCode.SPACE)
+                || input.isActionJustPressed(com.ycom.settings.GameAction.PAUSE)) {
+            resumePlaying();
             return;
         }
         if (input.isKeyJustPressed(KeyCode.Q)) {
@@ -38,11 +39,18 @@ public class PausedState implements GameState {
 
         if (input.isMouseJustClicked()) {
             if (btnResume().contains(input.getMouseX(), input.getMouseY())) {
-                gsm.setState(StateId.PLAYING);
+                resumePlaying();
             } else if (btnQuit().contains(input.getMouseX(), input.getMouseY())) {
                 quitToMenu();
             }
         }
+    }
+
+    private void resumePlaying() {
+        if (gsm.getState(StateId.PLAYING) instanceof PlayingState playing) {
+            playing.beginResumeCountdown();
+        }
+        gsm.setState(StateId.PLAYING);
     }
 
     private void quitToMenu() {
@@ -69,9 +77,9 @@ public class PausedState implements GameState {
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(10.0);
         gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 100.0));
-        gc.strokeText("PAUSED", Config.LOGICAL_WIDTH / 2.0, Config.LOGICAL_HEIGHT / 2.0 - 50.0);
+        gc.strokeText("已暂停", Config.LOGICAL_WIDTH / 2.0, Config.LOGICAL_HEIGHT / 2.0 - 50.0);
         gc.setFill(UIUtils.YELLOW);
-        gc.fillText("PAUSED", Config.LOGICAL_WIDTH / 2.0, Config.LOGICAL_HEIGHT / 2.0 - 50.0);
+        gc.fillText("已暂停", Config.LOGICAL_WIDTH / 2.0, Config.LOGICAL_HEIGHT / 2.0 - 50.0);
         
         UIUtils.drawNeoButton(gc, input, btnResume());
         UIUtils.drawNeoButton(gc, input, btnQuit());
@@ -83,13 +91,13 @@ public class PausedState implements GameState {
         double w = 300, h = 80;
         double x = Config.LOGICAL_WIDTH / 2.0 - w - 20;
         double y = Config.LOGICAL_HEIGHT / 2.0 + 50;
-        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.CYAN, "RESUME", 30);
+        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.CYAN, "继续", 30);
     }
 
     private UIUtils.NeoBtn btnQuit() {
         double w = 300, h = 80;
         double x = Config.LOGICAL_WIDTH / 2.0 + 20;
         double y = Config.LOGICAL_HEIGHT / 2.0 + 50;
-        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.PINK, "QUIT", 30);
+        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.PINK, "退出", 30);
     }
 }

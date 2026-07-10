@@ -1,7 +1,7 @@
 package com.ycom.entity;
 
 import com.ycom.core.Config;
-import javafx.scene.input.KeyCode;
+import com.ycom.settings.GameAction;
 import javafx.scene.paint.Color;
 
 /**
@@ -56,12 +56,10 @@ public class Player extends AnimatedObject {
     }
 
     private void updateInput(double worldDt, EntityUpdateContext context) {
-        if ((context.input().isKeyJustPressed(KeyCode.LEFT) || context.input().isKeyJustPressed(KeyCode.A))
-                && lane > Config.MIN_LANE) {
+        if (context.input().isActionJustPressed(GameAction.MOVE_LEFT) && lane > Config.MIN_LANE) {
             lane--;
         }
-        if ((context.input().isKeyJustPressed(KeyCode.RIGHT) || context.input().isKeyJustPressed(KeyCode.D))
-                && lane < Config.MAX_LANE) {
+        if (context.input().isActionJustPressed(GameAction.MOVE_RIGHT) && lane < Config.MAX_LANE) {
             lane++;
         }
 
@@ -69,13 +67,13 @@ public class Player extends AnimatedObject {
         setX(getX() + (targetX - getX()) * Math.min(1.0, Config.LATERAL_SPEED * worldDt));
 
         boolean grounded = Math.abs(getY() - floorY) <= 0.0001;
-        if ((context.input().isKeyJustPressed(KeyCode.UP) || context.input().isKeyJustPressed(KeyCode.W)) && grounded) {
+        if (grounded && context.input().consumeBufferedAction(GameAction.JUMP)) {
             velocityY = Config.JUMP_VELOCITY;
             clearSlide();
             state = PlayerState.JUMPING;
         }
 
-        if ((context.input().isKeyJustPressed(KeyCode.DOWN) || context.input().isKeyJustPressed(KeyCode.S)) && grounded) {
+        if (grounded && context.input().consumeBufferedAction(GameAction.SLIDE)) {
             state = PlayerState.SLIDING;
             slideTimer = Config.SLIDE_DURATION;
             setHeight(Config.PLAYER_SLIDING_HEIGHT);

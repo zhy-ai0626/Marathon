@@ -14,12 +14,7 @@ public class TimeManager {
     public static void update(double dt) {
         elapsedTime += dt;
 
-        double stepCount = Math.floor(elapsedTime / Config.TIME_SCALE_STEP_INTERVAL);
-        difficultyTimeScale = clamp(
-                difficulty.initialTimeScale + stepCount * Config.TIME_SCALE_STEP_AMOUNT,
-                difficulty.initialTimeScale,
-                Config.MAX_TIME_SCALE
-        );
+        difficultyTimeScale = DifficultyCurve.timeScale(difficulty, elapsedTime);
 
         if (!isBoostActive()) {
             audioRate = difficultyTimeScale;

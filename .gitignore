@@ -45,3 +45,8 @@ target/
 out/
 *.class
 .DS_Store
+.idea/
+target/
+out/
+*.class
+.DS_Store

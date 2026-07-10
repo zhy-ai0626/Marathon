@@ -28,7 +28,7 @@ public class SceneScheduler {
     private final Config.Difficulty difficulty;
     private final ChunkPicker fillerPicker;
     private final ChunkPicker powerupPicker;
-    private final Random rand = new Random();
+    private final Random rand;
     private final List<Scene> cycleQueue = new ArrayList<>();
 
     private Scene currentScene = null;
@@ -39,9 +39,15 @@ public class SceneScheduler {
     private double lastPowerupElapsedSeconds = 0.0;
 
     public SceneScheduler(Config.Difficulty difficulty) {
+        this(difficulty, new Random());
+    }
+
+    /** Seeded variant: scene order and chunk picks derive from {@code rand}. */
+    public SceneScheduler(Config.Difficulty difficulty, Random rand) {
         this.difficulty = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
-        this.fillerPicker = new ChunkPicker(this.difficulty, FILLER_POOL);
-        this.powerupPicker = new ChunkPicker(this.difficulty, POWERUP_CHUNKS);
+        this.rand = rand;
+        this.fillerPicker = new ChunkPicker(this.difficulty, FILLER_POOL, rand);
+        this.powerupPicker = new ChunkPicker(this.difficulty, POWERUP_CHUNKS, rand);
     }
 
     public Chunk next(double elapsedSeconds) {

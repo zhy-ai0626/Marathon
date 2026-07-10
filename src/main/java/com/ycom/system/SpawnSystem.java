@@ -19,13 +19,23 @@ import java.util.Random;
 public class SpawnSystem {
     private final GameWorld world;
     private final SceneScheduler scheduler;
-    private final Random rand = new Random();
+    private final Random rand;
     private double nextSpawnZ = Config.INITIAL_SPAWN_Z;
 
     public SpawnSystem(GameWorld world, Config.Difficulty difficulty) {
+        this(world, difficulty, new Random());
+    }
+
+    /**
+     * Seeded variant: all spawn randomness (scene order, chunk picks and lane
+     * transforms) derives from {@code rand}, so equal seeds reproduce the
+     * exact same course.
+     */
+    public SpawnSystem(GameWorld world, Config.Difficulty difficulty, Random rand) {
         this.world = world;
+        this.rand = rand;
         Config.Difficulty diff = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
-        this.scheduler = new SceneScheduler(diff);
+        this.scheduler = new SceneScheduler(diff, rand);
     }
 
     public void update(double playerZ) {

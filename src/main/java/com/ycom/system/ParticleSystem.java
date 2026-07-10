@@ -3,6 +3,7 @@ package com.ycom.system;
 import com.ycom.core.Config;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
 
@@ -11,10 +12,17 @@ public class ParticleSystem {
     private static final int SHARDS_PER_BREAK = 10;
 
     private final List<Shard> shards = new ArrayList<>();
+    private final Random rand;
     private final double cx;
     private final double horizonY;
 
     public ParticleSystem() {
+        this(new Random());
+    }
+
+    /** Seeded variant: shard scatter derives from {@code rand}. */
+    public ParticleSystem(Random rand) {
+        this.rand = rand;
         this.cx = Config.LOGICAL_WIDTH / 2.0;
         this.horizonY = Config.LOGICAL_HEIGHT * 0.38;
     }
@@ -23,13 +31,13 @@ public class ParticleSystem {
         double size = Math.max(0.18, Math.min(w, h) * 0.22);
         synchronized (shards) {
             for (int i = 0; i < SHARDS_PER_BREAK; i++) {
-                double dx = (Math.random() - 0.5) * w;
-                double dy = Math.random() * h;
-                double dz = (Math.random() - 0.5) * d * 0.6;
-                double vx = (Math.random() - 0.5) * 6.0;
-                double vy = 3.5 + Math.random() * 4.5;
-                double vz = -2.0 - Math.random() * 4.0;
-                double life = 0.45 + Math.random() * 0.25;
+                double dx = (rand.nextDouble() - 0.5) * w;
+                double dy = rand.nextDouble() * h;
+                double dz = (rand.nextDouble() - 0.5) * d * 0.6;
+                double vx = (rand.nextDouble() - 0.5) * 6.0;
+                double vy = 3.5 + rand.nextDouble() * 4.5;
+                double vz = -2.0 - rand.nextDouble() * 4.0;
+                double life = 0.45 + rand.nextDouble() * 0.25;
                 shards.add(new Shard(x + dx, y + dy, z + dz, vx, vy, vz, life, color, size));
             }
         }

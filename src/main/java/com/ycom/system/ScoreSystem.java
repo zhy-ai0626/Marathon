@@ -23,6 +23,7 @@ public class ScoreSystem {
     private volatile int coinCount = 0;
     private volatile int runCoinsEarned = 0;
     private volatile int bonusScore = 0;
+    private volatile double flowMultiplier = 1.0;
 
     public ScoreSystem(EventBus eventBus, Player player) {
         this.player = player;
@@ -36,8 +37,13 @@ public class ScoreSystem {
 
     public void update(double dt, double playerZ) {
         double delta = Math.max(0.0, playerZ - lastPlayerZ);
-        distance += delta * player.currentScoreMultiplier();
+        distance += delta * player.currentScoreMultiplier() * flowMultiplier;
         lastPlayerZ = playerZ;
+    }
+
+    /** Applied by the flow/combo system; 1.0 when not flowing. */
+    public void setFlowMultiplier(double multiplier) {
+        flowMultiplier = Math.max(1.0, multiplier);
     }
 
     public boolean trySpendCoins(int amount) {

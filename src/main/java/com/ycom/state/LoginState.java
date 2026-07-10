@@ -120,7 +120,7 @@ public class LoginState implements GameState {
     }
 
     private void drawFormContent(GraphicsContext gc) {
-        String titleText = mode == Mode.LOGIN ? "LOGIN MODE" : "REGISTER MODE";
+        String titleText = mode == Mode.LOGIN ? "登录模式" : "注册模式";
         gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 36));
         gc.setTextAlign(TextAlignment.LEFT);
         gc.setStroke(UIUtils.BORDER);
@@ -129,11 +129,11 @@ public class LoginState implements GameState {
         gc.setFill(UIUtils.YELLOW);
         gc.fillText(titleText, 90, 460);
 
-        drawNeoField(gc, "USERNAME", username.toString(), focus == Focus.USERNAME, false, fieldRect(0));
-        drawNeoField(gc, "PASSWORD", password.toString(), focus == Focus.PASSWORD, true, fieldRect(1));
+        drawNeoField(gc, "用户名", username.toString(), focus == Focus.USERNAME, false, fieldRect(0));
+        drawNeoField(gc, "密码", password.toString(), focus == Focus.PASSWORD, true, fieldRect(1));
         
         if (mode == Mode.REGISTER) {
-            drawNeoField(gc, "CONFIRM", confirm.toString(), focus == Focus.CONFIRM, true, fieldRect(2));
+            drawNeoField(gc, "确认密码", confirm.toString(), focus == Focus.CONFIRM, true, fieldRect(2));
         }
 
         UIUtils.drawNeoButton(gc, input, btnLogin());
@@ -220,11 +220,11 @@ public class LoginState implements GameState {
 
     private void tryLogin() {
         if (username.length() == 0 || password.length() == 0) {
-            errorMessage = "Username and password required."; return;
+            errorMessage = "请输入用户名和密码。"; return;
         }
         Account acc = AccountStore.authenticate(username.toString(), password.toString());
         if (acc == null) {
-            errorMessage = "Wrong username or password."; password.setLength(0); return;
+            errorMessage = "用户名或密码错误。"; password.setLength(0); return;
         }
         Session.login(acc);
         gsm.setState(StateId.MENU);
@@ -232,20 +232,32 @@ public class LoginState implements GameState {
 
     private void tryRegister() {
         if (username.length() == 0 || password.length() == 0 || confirm.length() == 0) {
-            errorMessage = "All three fields are required."; return;
+            errorMessage = "请填写三个输入框。"; return;
         }
         if (!password.toString().equals(confirm.toString())) {
-            errorMessage = "Passwords do not match."; confirm.setLength(0); focus = Focus.CONFIRM; return;
+            errorMessage = "两次输入的密码不一致。"; confirm.setLength(0); focus = Focus.CONFIRM; return;
         }
         try {
             Account acc = AccountStore.register(username.toString(), password.toString());
             Session.login(acc);
             gsm.setState(StateId.MENU);
         } catch (IllegalStateException dup) {
-            errorMessage = "Username already taken.";
+            errorMessage = "用户名已被使用。";
         } catch (IllegalArgumentException bad) {
-            errorMessage = bad.getMessage();
+            errorMessage = localizeValidationMessage(bad.getMessage());
         }
+    }
+
+    private String localizeValidationMessage(String message) {
+        if ("Username length 3-16".equals(message)) return "用户名长度需为 3-16 位。";
+        if ("Username letters/numbers only".equals(message)) return "用户名只能包含字母和数字。";
+        if ("Password length 4-32".equals(message)) return "密码长度需为 4-32 位。";
+        if ("EMPTY".equals(message)) return "输入不能为空。";
+        if ("USER_SHORT".equals(message)) return "用户名太短。";
+        if ("SHORT".equals(message)) return "密码太短。";
+        if ("TOO_LONG".equals(message)) return "输入内容太长。";
+        if ("BAD_CHAR".equals(message)) return "用户名包含不允许的字符。";
+        return message == null || message.isBlank() ? "输入内容无效。" : message;
     }
 
     private ButtonRect fieldRect(int row) {
@@ -260,7 +272,7 @@ public class LoginState implements GameState {
         double x = 90;
         double y = mode == Mode.REGISTER ? 790 : 700;
         Color c = mode == Mode.LOGIN ? UIUtils.CYAN : UIUtils.WHITE;
-        return new UIUtils.NeoBtn(x, y, w, h, c, "LOGIN", 24);
+        return new UIUtils.NeoBtn(x, y, w, h, c, "登录", 24);
     }
 
     private UIUtils.NeoBtn btnRegister() {
@@ -268,14 +280,14 @@ public class LoginState implements GameState {
         double x = 90 + 235;
         double y = mode == Mode.REGISTER ? 790 : 700;
         Color c = mode == Mode.REGISTER ? UIUtils.CYAN : UIUtils.WHITE;
-        return new UIUtils.NeoBtn(x, y, w, h, c, "REGISTER", 24);
+        return new UIUtils.NeoBtn(x, y, w, h, c, "注册", 24);
     }
 
     private UIUtils.NeoBtn btnGuest() {
         double w = 450, h = 60;
         double x = 90;
         double y = mode == Mode.REGISTER ? 870 : 780;
-        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.PINK, "GUEST", 24);
+        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.PINK, "游客模式", 24);
     }
 
     private record ButtonRect(double x, double y, double w, double h) {
