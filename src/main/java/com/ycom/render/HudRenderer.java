@@ -56,10 +56,11 @@ public class HudRenderer {
             y += 40.0;
         }
 
-        int totalCoins = Session.current() != null ? Session.current().getCoins() : snap.coins();
-        gc.fillText("COINS: " + snap.coins() + " (ALL: " + totalCoins + ")", startX + 24.0, y); y += 40.0;
+        gc.fillText("COINS: " + snap.runCoins() + " (ALL: " + snap.coins() + ")", startX + 24.0, y); y += 40.0;
         gc.fillText("SPEED: " + SPEED_FORMAT.format(snap.worldRate()), startX + 24.0, y); y += 40.0;
         gc.fillText("CAPSULES: " + snap.revivalCount(), startX + 24.0, y);
+
+        drawMissions(gc, snap.missions());
 
         double size = 84.0;
         double stride = 104.0;
@@ -78,6 +79,46 @@ public class HudRenderer {
             drawBuffTimer(gc, icon, effect.duration(), effect.maxDuration(), color, bcx, bcy, size);
             bcy -= stride;
         }
+    }
+
+    private void drawMissions(GraphicsContext gc, java.util.List<com.ycom.system.mission.Mission> missions) {
+        if (missions == null || missions.isEmpty()) return;
+
+        double panelW = 560.0;
+        double rowH = 34.0;
+        double headerH = 44.0;
+        double panelH = headerH + missions.size() * rowH + 14.0;
+        double x = Config.LOGICAL_WIDTH - panelW - 24.0;
+        double y = 24.0;
+
+        gc.setFill(UIUtils.BORDER);
+        gc.fillRect(x + 6, y + 6, panelW, panelH);
+        gc.setFill(UIUtils.WHITE);
+        gc.fillRect(x, y, panelW, panelH);
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(4.0);
+        gc.strokeRect(x, y, panelW, panelH);
+
+        gc.setFill(UIUtils.BORDER);
+        gc.fillRect(x, y, panelW, headerH);
+        gc.setFill(UIUtils.YELLOW);
+        gc.setFont(HUD_FONT);
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.fillText("MISSIONS", x + 16.0, y + 30.0);
+
+        Font rowFont = Font.font("Courier New", FontWeight.BOLD, 18.0);
+        gc.setFont(rowFont);
+        for (int i = 0; i < missions.size(); i++) {
+            com.ycom.system.mission.Mission m = missions.get(i);
+            double rowY = y + headerH + (i + 1) * rowH - 10.0;
+            boolean done = m.isCompleted();
+            gc.setFill(done ? UIUtils.GREEN : UIUtils.BORDER);
+            gc.setTextAlign(TextAlignment.LEFT);
+            gc.fillText((done ? "[DONE] " : "[    ] ") + m.description(), x + 16.0, rowY);
+            gc.setTextAlign(TextAlignment.RIGHT);
+            gc.fillText(m.progressText(), x + panelW - 16.0, rowY);
+        }
+        gc.setTextAlign(TextAlignment.LEFT);
     }
 
     private void drawBuffTimer(GraphicsContext gc, String icon, double timer, double max, Color ringColor, double x, double y, double size) {

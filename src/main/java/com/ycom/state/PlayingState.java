@@ -8,41 +8,33 @@ import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
-import com.ycom.account.Account;
-import com.ycom.account.AccountStore;
-import com.ycom.account.Session;
+import com.ycom.account.PlayerProfile;
 import com.ycom.core.Config;
-import com.ycom.event.EventBus;
 import com.ycom.core.TimeManager;
+import com.ycom.system.GameSession;
 import com.ycom.system.InputSystem;
-import com.ycom.world.GameWorld;
-import com.ycom.system.ParticleSystem;
 import com.ycom.system.RenderSystem;
-import com.ycom.system.SpawnSystem;
-import com.ycom.system.CollisionSystem;
-import com.ycom.system.ScoreSystem;
-import com.ycom.system.ReviveService;
-import com.ycom.system.RunEventHandlers;
 import com.ycom.resource.AudioManager;
 
+/**
+ * The in-run state. Simulation logic lives in {@link GameSession}; this class
+ * keeps only presentation concerns: rendering, the death animation, the
+ * revival prompt UI, and handing the finished run to {@link PlayerProfile}.
+ */
 public class PlayingState implements GameState {
     private final GameStateManager gsm;
     private final Canvas canvas;
     private final InputSystem input;
+    private final PlayerProfile profile;
 
     private volatile javafx.scene.Cursor currentCursor = javafx.scene.Cursor.DEFAULT;
 
-    private EventBus eventBus;
-    private GameWorld world;
+    private GameSession session;
     private RenderSystem renderSystem;
-    private SpawnSystem spawnSystem;
-    private CollisionSystem collisionSystem;
-    private ScoreSystem scoreSystem;
-    private com.ycom.system.EffectSystem effectSystem;
-    private ParticleSystem particleSystem;
-    private ReviveService reviveService;
     private Config.Difficulty currentDifficulty = Config.DEFAULT_DIFFICULTY;
     private boolean awaitingRevival = false;
+    private boolean settled = false;
+    private GameResult pendingResult = null;
 
     // 死亡升天动画
     private static final double DEATH_DURATION = 3.5;
@@ -50,10 +42,11 @@ public class PlayingState implements GameState {
     private double deathTimer = 0.0;
     private boolean isWin = false;
 
-    public PlayingState(GameStateManager gsm, Canvas canvas, InputSystem input) {
+    public PlayingState(GameStateManager gsm, Canvas canvas, InputSystem input, PlayerProfile profile) {
         this.gsm = gsm;
         this.canvas = canvas;
         this.input = input;
+        this.profile = profile;
     }
 
     public void resetGame() {
@@ -62,30 +55,19 @@ public class PlayingState implements GameState {
 
     public void resetGame(Config.Difficulty difficulty) {
         currentDifficulty = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
-        TimeManager.reset(currentDifficulty);
-        eventBus = new EventBus();
-        world = new GameWorld();
-        renderSystem = new RenderSystem(canvas);
-        spawnSystem = new SpawnSystem(world, currentDifficulty);
-        scoreSystem = new ScoreSystem(eventBus, world.getPlayer());
-        effectSystem = new com.ycom.system.EffectSystem();
-        collisionSystem = new CollisionSystem(world, eventBus);
-        particleSystem = new ParticleSystem();
-        reviveService = new ReviveService();
+        renderSystem = new RenderSystem(canvas, profile.selectedSkin());
+        boolean headStart = profile.tryConsumeHeadStart();
+        session = new GameSession(currentDifficulty, profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
         awaitingRevival = false;
+        settled = false;
+        pendingResult = null;
         dyingAnimation = false;
         deathTimer = 0.0;
-        registerEventHandlers();
-
-        Account acc = Session.current();
-        
-        scoreSystem.setCoins(acc.getCoins());
-        world.getPlayer().setRevivalCount(acc.getCapsules());
     }
 
     @Override
     public void onEnter() {
-        if (world == null) {
+        if (session == null) {
             resetGame();
         }
         AudioManager.setBgmRate(TimeManager.getAudioRate());
@@ -102,7 +84,7 @@ public class PlayingState implements GameState {
             deathTimer += dt;
             if (deathTimer >= DEATH_DURATION) {
                 dyingAnimation = false;
-                gsm.setState(StateId.GAMEOVER, new GameResult(scoreSystem.getScore(), isWin));
+                gsm.setState(StateId.GAMEOVER, pendingResult);
             }
             return;
         }
@@ -116,40 +98,65 @@ public class PlayingState implements GameState {
             return;
         }
 
-        TimeManager.update(dt);
-        double worldDt = TimeManager.getScaledDeltaTime(dt);
-
-        world.update(worldDt, dt, input, eventBus);
-        effectSystem.update(dt, new com.ycom.entity.EntityUpdateContext(input, eventBus, world.getPlayer(), dt, world));
-        spawnSystem.update(world.getPlayer().getZ());
-        collisionSystem.update();
-        scoreSystem.update(worldDt, world.getPlayer().getZ());
-        particleSystem.update(worldDt, world.getPlayer().getZ());
+        session.update(dt, input);
         AudioManager.setBgmRate(TimeManager.getAudioRate());
 
-        int curCoins = scoreSystem.getCoins();
-        int curCapsules = world.getPlayer().revivalCount();
-        Account acc = Session.current();
-        if (acc.getCoins() != curCoins || acc.getCapsules() != curCapsules) {
-            // Replaced with addCoins if needed
-            acc.addCoins(curCoins - acc.getCoins());
-            acc.addCapsules(curCapsules - acc.getCapsules());
-            // if (!Session.isGuest()) AccountStore.save(); // Moved to GameOverState / Exit to avoid IO stutter
+        if (session.isWinReached() && !dyingAnimation && !awaitingRevival) {
+            finishRun(true);
         }
+    }
 
-        if (scoreSystem.getScore() >= Config.GAME_WIN_SCORE && !dyingAnimation && !awaitingRevival) {
-            doGameWin();
+    private void onPlayerDied() {
+        if (session.canOfferRevive()) {
+            awaitingRevival = true;
+            AudioManager.pauseBGM();
+            return;
         }
+        finishRun(false);
+    }
+
+    private void finishRun(boolean win) {
+        PlayerProfile.RunSettlement settlement = settleOnce();
+        pendingResult = new GameResult(session.score(), win, settlement.newHighScore(),
+                session.missions(), session.missionRewardCoins());
+        isWin = win;
+        AudioManager.stopBGM();
+        AudioManager.playSfx(win ? "win" : "ascension");
+        dyingAnimation = true;
+        deathTimer = 0.0;
+    }
+
+    /**
+     * Commits the current run's balances and score to the account exactly
+     * once. Called on pause-quit and application shutdown so a run abandoned
+     * mid-way still keeps its coins.
+     */
+    public void abandonRun() {
+        if (session == null || settled) {
+            return;
+        }
+        settleOnce();
+    }
+
+    private PlayerProfile.RunSettlement settleOnce() {
+        if (settled) {
+            return new PlayerProfile.RunSettlement(false);
+        }
+        settled = true;
+        // Mission rewards are paid on top of the wallet at settlement time.
+        return profile.settleRun(session.score(),
+                session.coins() + session.missionRewardCoins(),
+                session.capsules());
     }
 
     @Override
     public void render() {
         com.ycom.core.PhysicsSnapshot snap = com.ycom.app.GameLoop.snapshotRef.get();
         if (snap == null) return;
-        if (renderSystem != null) {
-            renderSystem.render(snap, particleSystem);
+        if (renderSystem != null && session != null) {
+            renderSystem.render(snap, session.particles());
         }
-        
+
         Scene scene = canvas.getScene();
         if (scene != null && scene.getCursor() != currentCursor) {
             scene.setCursor(currentCursor);
@@ -219,43 +226,9 @@ public class PlayingState implements GameState {
         gc.setTextAlign(TextAlignment.LEFT);
     }
 
-    private void registerEventHandlers() {
-        RunEventHandlers.register(eventBus, world, particleSystem, effectSystem, () -> {
-            if (reviveService.canOfferRevive(world.getPlayer(), scoreSystem)) {
-                awaitingRevival = true;
-                AudioManager.pauseBGM();
-                return;
-            }
-            doGameOver();
-        });
-    }
-
-    
-    
-    private void doGameOver() {
-        if (!Session.isGuest()) AccountStore.save();
-        isWin = false;
-        AudioManager.stopBGM();
-        AudioManager.playSfx("ascension");
-        dyingAnimation = true;
-        deathTimer = 0.0;
-    }
-
-    private void doGameWin() {
-        if (!Session.isGuest()) AccountStore.save();
-        isWin = true;
-        AudioManager.stopBGM();
-        AudioManager.playSfx("win");
-        dyingAnimation = true;
-        deathTimer = 0.0;
-    }
-
-    
-    
     private void handleRevivalPrompt() {
-        boolean capsuleAvail = world.getPlayer().hasRevival();
-        int cost = reviveService.currentCoinReviveCost(world.getPlayer());
-        boolean coinAvail = cost != Integer.MAX_VALUE && scoreSystem.getCoins() >= cost;
+        boolean capsuleAvail = session.canCapsuleRevive();
+        boolean coinAvail = session.canCoinRevive();
 
         double mx = input.getMouseX();
         double my = input.getMouseY();
@@ -284,14 +257,14 @@ public class PlayingState implements GameState {
     }
 
     private void handleUseCapsuleRevive() {
-        if (reviveService.useCapsule(world.getPlayer(), world, eventBus, effectSystem)) {
+        if (session.reviveWithCapsule()) {
             resetReviveCursor();
             awaitingRevival = false;
         }
     }
 
     private void handleCoinRevive() {
-        if (reviveService.useCoins(world.getPlayer(), scoreSystem, world, eventBus, effectSystem)) {
+        if (session.reviveWithCoins()) {
             resetReviveCursor();
             awaitingRevival = false;
         }
@@ -300,7 +273,7 @@ public class PlayingState implements GameState {
     private void handleQuitToMenu() {
         resetReviveCursor();
         awaitingRevival = false;
-        doGameOver();
+        finishRun(false);
     }
 
     private void resetReviveCursor() {
@@ -329,7 +302,7 @@ public class PlayingState implements GameState {
 
     private void drawRevivalPrompt() {
         GraphicsContext gc = canvas.getGraphicsContext2D();
-        // solid overlay pattern instead of blurry shadow? Let's use a flat slightly transparent color, 
+        // solid overlay pattern instead of blurry shadow? Let's use a flat slightly transparent color,
         // but no gradients.
         gc.setFill(Color.rgb(0, 0, 0, 0.75));
         gc.fillRect(0, 0, Config.LOGICAL_WIDTH, Config.LOGICAL_HEIGHT);
@@ -338,10 +311,10 @@ public class PlayingState implements GameState {
         drawReviveTitle(gc);
         drawHudCards(gc);
 
-        boolean capsuleAvail = world.getPlayer().hasRevival();
-        int cost = reviveService.currentCoinReviveCost(world.getPlayer());
-        boolean coinAvail = cost != Integer.MAX_VALUE && scoreSystem.getCoins() >= cost;
-        int capsuleCount = world.getPlayer().revivalCount();
+        boolean capsuleAvail = session.canCapsuleRevive();
+        int cost = session.coinReviveCost();
+        boolean coinAvail = session.canCoinRevive();
+        int capsuleCount = session.capsules();
 
         drawCapsuleButton(gc, capsuleAvail, capsuleCount);
         drawCoinButton(gc, coinAvail, cost);
@@ -355,15 +328,15 @@ public class PlayingState implements GameState {
     private void drawRevivePanel(GraphicsContext gc) {
         double x = revivePanelX();
         double y = revivePanelY();
-        
+
         // Solid black shadow
         gc.setFill(UIUtils.BORDER);
         gc.fillRect(x + 10, y + 10, REVIVE_PANEL_W, REVIVE_PANEL_H);
-        
+
         // Solid panel fill
         gc.setFill(UIUtils.CYAN);
         gc.fillRect(x, y, REVIVE_PANEL_W, REVIVE_PANEL_H);
-        
+
         // Thick black border
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(6.0);
@@ -374,10 +347,10 @@ public class PlayingState implements GameState {
     private void drawReviveTitle(GraphicsContext gc) {
         double cx = Config.LOGICAL_WIDTH / 2.0;
         double y = revivePanelY() + 80.0;
-        
+
         gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 48));
         gc.setTextAlign(TextAlignment.CENTER);
-        
+
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(8.0);
         gc.strokeText("CONTINUE?", cx, y);
@@ -393,9 +366,9 @@ public class PlayingState implements GameState {
         double startX = (Config.LOGICAL_WIDTH - totalW) / 2.0;
 
         drawHudCard(gc, startX, y, cardW, cardH, "Score",
-                String.valueOf(scoreSystem.getScore()), Color.web("#5DB4FF"), null, true);
+                String.valueOf(session.score()), Color.web("#5DB4FF"), null, true);
         drawHudCard(gc, startX + cardW + gap, y, cardW, cardH, "Coins",
-                String.valueOf(scoreSystem.getCoins()), Color.web("#FFC73B"),
+                String.valueOf(session.coins()), Color.web("#FFC73B"),
                 "coin", false);
     }
 
@@ -492,26 +465,8 @@ public class PlayingState implements GameState {
         return !dyingAnimation && !awaitingRevival;
     }
 
-    public void setAlpha(double alpha) {
-        if (renderSystem != null) {
-            renderSystem.setAlpha(alpha);
-        }
-    }
-
     public com.ycom.core.PhysicsSnapshot createPhysicsSnapshot() {
-        if (world == null || scoreSystem == null || particleSystem == null || effectSystem == null) return null;
-        return new com.ycom.core.PhysicsSnapshot(
-            world.renderFrame(),
-            scoreSystem.getScore(),
-            scoreSystem.getCoins(),
-            world.getPlayer().getZ(),
-            world.getPlayer().revivalCount(),
-            com.ycom.core.TimeManager.getWorldRate(),
-            dyingAnimation,
-            awaitingRevival,
-            deathTimer,
-            particleSystem.getSnapshot(),
-            effectSystem.getSnapshot()
-        );
+        if (session == null) return null;
+        return session.snapshot(dyingAnimation, awaitingRevival, deathTimer);
     }
 }

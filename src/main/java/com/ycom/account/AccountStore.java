@@ -7,23 +7,45 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * File-backed registry of all {@link Account}s.
+ *
+ * <p>Persists one account per line in {@code accounts.dat} (in
+ * {@code ~/.marathon_runner}, overridable via the {@code ycom.data.dir}
+ * system property) as 8 {@code ;}-separated fields:
+ * {@code username;passwordHash;coins;capsules;highScore;ownedSkins;selectedSkin;headStarts}.
+ * Loading tolerates legacy 4/5-field lines and plaintext passwords
+ * (migrated to PBKDF2 hashes on first successful login) and skips
+ * malformed lines instead of failing. Saves write a {@code .bak} backup
+ * first. Also enforces the username/password validation rules used at
+ * registration.
+ */
 public class AccountStore {
     public static final int MIN_USERNAME = 3;
     public static final int MAX_USERNAME = 16;
     public static final int MIN_PASSWORD = 6;
     public static final int MAX_PASSWORD = 32;
 
-    private static final Path DIR = Paths.get(System.getProperty("user.home"), ".marathon_runner");
+    private static final Path DIR = resolveDataDir();
     private static final Path FILE = DIR.resolve("accounts.dat");
     private static final Path BACKUP = DIR.resolve("accounts.dat.bak");
     private static final Path LAST_USER_FILE = DIR.resolve("last_user.txt");
 
     private static final Map<String, Account> accounts = new LinkedHashMap<>();
     private static boolean loaded = false;
+
+    private static Path resolveDataDir() {
+        String override = System.getProperty("ycom.data.dir");
+        if (override != null && !override.isBlank()) {
+            return Paths.get(override);
+        }
+        return Paths.get(System.getProperty("user.home"), ".marathon_runner");
+    }
 
     public static synchronized void load() {
         accounts.clear();
@@ -37,18 +59,21 @@ public class AccountStore {
                 String line = lines.get(i).trim();
                 if (line.isEmpty()) continue;
                 String[] parts = line.split(";", -1);
-                if (parts.length != 4 && parts.length != 5) {
+                if (parts.length != 4 && parts.length != 5 && parts.length != 8) {
                     System.err.println("AccountStore: skipped malformed line " + (i + 1));
                     continue;
                 }
                 try {
-                    int high = parts.length == 5 ? Integer.parseInt(parts[4]) : 0;
+                    int high = parts.length >= 5 ? Integer.parseInt(parts[4]) : 0;
                     Account acc = new Account(
                             parts[0],
                             parts[1],
                             Integer.parseInt(parts[2]),
                             Integer.parseInt(parts[3]),
                             high);
+                    if (parts.length == 8) {
+                        acc.restoreExtras(parts[5], parts[6], Integer.parseInt(parts[7]));
+                    }
                     accounts.put(acc.getUsername(), acc);
                 } catch (NumberFormatException ex) {
                     System.err.println("AccountStore: skipped line " + (i + 1) + " (bad number)");
@@ -66,7 +91,7 @@ public class AccountStore {
         if (accounts.containsKey(username)) {
             throw new IllegalStateException("DUPLICATE");
         }
-        Account acc = new Account(username, password, 0, 0, 0);
+        Account acc = new Account(username, PasswordHasher.hash(password), 0, 0, 0);
         accounts.put(username, acc);
         save();
         return acc;
@@ -77,6 +102,11 @@ public class AccountStore {
         Account acc = accounts.get(username);
         if (acc == null || !acc.checkPassword(password)) {
             return null;
+        }
+        if (acc.hasLegacyPassword()) {
+            // Transparently migrate plaintext records from older versions.
+            acc.upgradePasswordHash(PasswordHasher.hash(password));
+            save();
         }
         return acc;
     }
@@ -89,7 +119,8 @@ public class AccountStore {
             }
             List<String> lines = new ArrayList<>(accounts.size());
             for (Account a : accounts.values()) {
-                lines.add(a.getUsername() + ";" + a.getPasswordHash() + ";" + a.getCoins() + ";" + a.getCapsules() + ";" + a.getHighScore());
+                lines.add(a.getUsername() + ";" + a.getPasswordHash() + ";" + a.getCoins() + ";" + a.getCapsules() + ";" + a.getHighScore()
+                        + ";" + a.ownedSkinsCsv() + ";" + a.getSelectedSkinId() + ";" + a.getHeadStarts());
             }
             Files.write(FILE, lines, StandardCharsets.UTF_8);
         } catch (IOException ex) {
@@ -114,6 +145,16 @@ public class AccountStore {
         } catch (IOException ex) {
             return "";
         }
+    }
+
+    /** The best {@code limit} accounts by high score (descending), zero-score accounts excluded. */
+    public static synchronized List<Account> topByHighScore(int limit) {
+        ensureLoaded();
+        return accounts.values().stream()
+                .filter(a -> a.getHighScore() > 0)
+                .sorted(Comparator.comparingInt(Account::getHighScore).reversed())
+                .limit(limit)
+                .toList();
     }
 
     private static void ensureLoaded() {

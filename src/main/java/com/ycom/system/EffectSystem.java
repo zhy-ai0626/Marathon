@@ -5,6 +5,16 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
+/**
+ * Manages the set of currently active {@link PowerUpEffect}s.
+ *
+ * <p>Effects are keyed by {@link PowerUpEffect#id()}: adding an effect
+ * whose id is already active extends the existing effect's duration
+ * instead of stacking a second instance. {@link #update} ticks every
+ * effect and fires {@code onEnd} exactly once when it finishes. All
+ * access is synchronized because the render thread reads snapshots
+ * while the game loop mutates the list.
+ */
 public class EffectSystem {
     private final List<PowerUpEffect> effects = new ArrayList<>();
 
@@ -41,10 +51,6 @@ public class EffectSystem {
         }
     }
 
-    public List<PowerUpEffect> getActiveEffects() {
-        return getSnapshot();
-    }
-    
     public void clear(EntityUpdateContext ctx) {
         synchronized (effects) {
             for (PowerUpEffect e : effects) {
@@ -74,9 +80,5 @@ public class EffectSystem {
             }
         }
         return null;
-    }
-
-    public List<PowerUpEffect> activeEffects() {
-        return getSnapshot();
     }
 }

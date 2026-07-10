@@ -96,6 +96,10 @@ public class GameLoop extends AnimationTimer {
         super.stop();
     }
 
+    public GameStateManager getStateManager() {
+        return stateManager;
+    }
+
     private void updatePhysics() {
         try {
             inputSystem.update();

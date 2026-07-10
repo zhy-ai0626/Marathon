@@ -4,6 +4,18 @@ import com.ycom.core.Config;
 import javafx.scene.input.KeyCode;
 import javafx.scene.paint.Color;
 
+/**
+ * The runner controlled by the player.
+ *
+ * <p>Moves forward automatically at {@code Config.BASE_SPEED} while input
+ * steers between three lanes and triggers jump/slide; a small state
+ * machine ({@link PlayerState}) tracks the current pose for animation and
+ * collision sizing. Also carries the transient run status the systems
+ * consult each tick: magnet/boost/revive-invincibility flags, score
+ * multiplier, revival capsules and the coin-revive counter. Many fields
+ * are volatile because the render thread reads them while the game loop
+ * writes.
+ */
 public class Player extends AnimatedObject {
     protected int lane;
     protected double targetX;

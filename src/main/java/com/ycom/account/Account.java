@@ -1,12 +1,26 @@
 package com.ycom.account;
 
+import java.util.LinkedHashSet;
+import java.util.Set;
 
+/**
+ * A registered player's persistent progress: wallet (coins, revival
+ * capsules, head starts), high score, owned skins and the selected skin.
+ *
+ * <p>Pure in-memory model — reading and writing {@code accounts.dat} is
+ * {@link AccountStore}'s job. The classic skin is always considered
+ * owned; mutators enforce simple invariants (non-negative amounts, only
+ * owned skins selectable) so persisted state stays consistent.
+ */
 public class Account {
     private String username;
     private String passwordHash;
     private int coins;
     private int capsules;
     private int highScore;
+    private final Set<String> ownedSkins = new LinkedHashSet<>();
+    private String selectedSkinId = PlayerSkin.CLASSIC.id();
+    private int headStarts;
 
     public Account(String username, String passwordHash, int coins, int capsules, int highScore) {
         this.username = username;
@@ -46,6 +60,60 @@ public class Account {
         return false;
     }
 
+    void syncBalances(int coins, int capsules) {
+        this.coins = Math.max(0, coins);
+        this.capsules = Math.max(0, capsules);
+    }
+
+    public boolean ownsSkin(String skinId) {
+        return PlayerSkin.CLASSIC.id().equals(skinId) || ownedSkins.contains(skinId);
+    }
+
+    public void unlockSkin(String skinId) {
+        if (skinId != null && !skinId.isBlank() && !PlayerSkin.CLASSIC.id().equals(skinId)) {
+            ownedSkins.add(skinId);
+        }
+    }
+
+    public String getSelectedSkinId() { return selectedSkinId; }
+
+    public void setSelectedSkinId(String skinId) {
+        if (ownsSkin(skinId)) {
+            this.selectedSkinId = skinId;
+        }
+    }
+
+    /** Owned skins (excluding the always-owned classic) as a comma-separated list. */
+    public String ownedSkinsCsv() {
+        return String.join(",", ownedSkins);
+    }
+
+    public int getHeadStarts() { return headStarts; }
+
+    public void addHeadStarts(int amount) {
+        if (amount > 0) this.headStarts += amount;
+    }
+
+    public boolean tryConsumeHeadStart() {
+        if (this.headStarts > 0) {
+            this.headStarts--;
+            return true;
+        }
+        return false;
+    }
+
+    /** Restores fields 6-8 of a persisted record; used only by {@link AccountStore#load()}. */
+    void restoreExtras(String skinsCsv, String selectedSkinId, int headStarts) {
+        ownedSkins.clear();
+        if (skinsCsv != null && !skinsCsv.isBlank()) {
+            for (String id : skinsCsv.split(",")) {
+                unlockSkin(id.trim());
+            }
+        }
+        this.selectedSkinId = ownsSkin(selectedSkinId) ? selectedSkinId : PlayerSkin.CLASSIC.id();
+        this.headStarts = Math.max(0, headStarts);
+    }
+
     public void tryUpdateHighScore(int score) {
         if (score > this.highScore) {
             this.highScore = score;
@@ -53,7 +121,19 @@ public class Account {
     }
 
     public boolean checkPassword(String password) {
-        return this.passwordHash.equals(password);
+        if (PasswordHasher.isHashed(passwordHash)) {
+            return PasswordHasher.verify(password, passwordHash);
+        }
+        // Legacy record written before hashing was introduced.
+        return passwordHash.equals(password);
+    }
+
+    boolean hasLegacyPassword() {
+        return !PasswordHasher.isHashed(passwordHash);
+    }
+
+    void upgradePasswordHash(String newHash) {
+        this.passwordHash = newHash;
     }
 
 }

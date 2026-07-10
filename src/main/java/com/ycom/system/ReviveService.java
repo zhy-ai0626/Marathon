@@ -7,6 +7,16 @@ import com.ycom.event.EventBus;
 import com.ycom.resource.AudioManager;
 import com.ycom.world.GameWorld;
 
+/**
+ * Revive rules after the player dies mid-run.
+ *
+ * <p>Two currencies can buy a revive: a revival capsule (one per use) or
+ * coins along an escalating cost ladder ({@code Config.COIN_REVIVE_COSTS};
+ * once the ladder is exhausted the coin option disappears). A successful
+ * revive clears obstacles in a window around the player, restores the run
+ * state and grants a short invincibility effect so the player is not
+ * instantly killed again.
+ */
 public class ReviveService {
 
     public boolean canOfferRevive(Player player, ScoreSystem score) {

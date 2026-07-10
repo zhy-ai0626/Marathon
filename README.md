@@ -6,10 +6,16 @@ An endless 3D perspective runner game built entirely in JavaFX. Experience high-
 
 **"You Can't Outrun Me!"** is a fast-paced infinite runner where players must navigate a continuously generating 3-lane track.
 
-- **Dodge & Survive**: Swipe or use keyboard controls to switch lanes, jump over barricades, and slide under high containers.
+- **Dodge & Survive**: Use keyboard controls to switch lanes, jump over barricades, and slide under high containers.
+- **Sweeping Obstacles**: Purple sweeper blocks patrol sideways across all three lanes — time your lane change through the moving gap (or smash through them while boosted).
 - **Dynamic Speed**: The game speed progressively increases, testing your reflexes to the absolute limit.
+- **Run Missions**: Every run picks 3 random missions (collect coins, run distance, reach a score, grab power-ups, smash obstacles while boosted). Live progress is shown on the HUD and completed missions pay bonus coins at the end of the run.
+- **Leaderboard**: A top-10 high-score board built from all local accounts, with your own row highlighted — visible even before logging in.
 - **Power-Ups**: Collect magnets, energy drinks (sprint/invincibility), score multipliers, and revival capsules to maximize your high score.
-- **Optimized Rendering**: The game features a custom-built 3D projection engine running efficiently on the JavaFX Canvas, utilizing multi-threaded computing (parallel streams) and hardware-accelerated drawing pipelines.
+- **Accounts & Progression**: Register/login with PBKDF2-hashed passwords; coins, capsules, high scores, skins and head starts persist across sessions.
+- **Shop**: Spend earned coins on revival capsules, five character skins, and Head Start boosts (a speed burst at the start of the next run).
+- **Revive System**: After dying, spend a revival capsule or coins (escalating cost ladder) to continue the run with brief invincibility.
+- **Optimized Rendering**: A custom-built 3D projection engine runs on the JavaFX Canvas, with physics on a fixed-timestep background thread and interpolated render snapshots for smooth motion.
 
 ### Screenshots
 
@@ -28,26 +34,47 @@ The project follows a standard Maven directory layout. The codebase is modulariz
 ```text
 YCOM/
 ├── src/
-│   └── main/
-│       ├── java/
-│       │   └── com/ycom/
-│       │       ├── app/         # Application entry point and multi-threaded GameLoop
-│       │       ├── core/        # Game configurations and Time management
-│       │       ├── entity/      # Core game objects (Player, Coin, Obstacle, PowerUp)
-│       │       ├── event/       # EventBus for decoupled cross-system communication
-│       │       ├── render/      # 3D projection math, Cameras, and custom ObjectRenderers
-│       │       ├── resource/    # AssetManager & AudioManager for textures and SFX
-│       │       ├── state/       # Game state machine (Menu, Playing, GameOver, Shopping)
-│       │       ├── system/      # Logic Systems (Physics, Render, Collision, Input, Spawner)
-│       │       └── world/       # GameWorld state container holding active entities
-│       └── resources/
-│           └── assets/          # Static assets (packaged into the final executable Jar)
-│               ├── audio/       # BGM and SFX (.wav, .mp3)
-│               └── textures/    # UI and 3D object textures (.png, .jpg)
-│                   └── runners/ # Sprite sheets for character running animations
+│   ├── main/
+│   │   ├── java/
+│   │   │   └── com/ycom/
+│   │   │       ├── account/     # Accounts, PBKDF2 password hashing, skins, player profile
+│   │   │       ├── app/         # Application entry point and multi-threaded GameLoop
+│   │   │       ├── core/        # Game configurations and Time management
+│   │   │       ├── entity/      # Core game objects (Player, Coin, Obstacle, pickups)
+│   │   │       ├── event/       # EventBus for decoupled cross-system communication
+│   │   │       ├── render/      # 3D projection math, Cameras, and custom ObjectRenderers
+│   │   │       ├── resource/    # AssetManager & AudioManager for textures and SFX
+│   │   │       ├── state/       # Game state machine (Login, Menu, Playing, GameOver, Shop, Leaderboard)
+│   │   │       ├── system/      # Logic Systems (Session, Render, Collision, Input, Spawner, Missions)
+│   │   │       └── world/       # GameWorld state container holding active entities
+│   │   └── resources/
+│   │       └── assets/          # Static assets (packaged into the final executable Jar)
+│   │           ├── audio/       # BGM and SFX (.wav, .mp3)
+│   │           └── textures/    # UI and 3D object textures (.png, .jpg)
+│   │               └── runners/ # Sprite sheets for character running animations
+│   └── test/
+│       └── java/                # JUnit 5 unit tests (account, render math, core systems)
 ├── pom.xml                      # Maven build configuration and dependencies
 └── README.md                    # Project documentation
 ```
+
+---
+
+## Build, Run & Test
+
+Requires JDK 21+ and Maven (JavaFX 23 is pulled in as a Maven dependency).
+
+```bash
+mvn javafx:run     # launch the game
+mvn test           # run the JUnit 5 unit test suite
+mvn verify         # tests + JaCoCo coverage report (target/site/jacoco)
+```
+
+Player accounts are stored in `~/.marathon_runner/accounts.dat`, one account
+per line with 8 semicolon-separated fields
+(`username;passwordHash;coins;capsules;highScore;ownedSkins;selectedSkin;headStarts`).
+Passwords are stored as PBKDF2 hashes; legacy plaintext records are migrated
+automatically on the next successful login.
 
 ---
 
@@ -83,9 +110,8 @@ classDiagram
         -PlayerState state
         -int lane
         -double targetX
-        +jump()
-        +slide()
-        +applyPowerUp(type)
+        +update(worldDt, context)
+        +revive()
     }
     
     class Obstacle {
@@ -94,20 +120,22 @@ classDiagram
     
     class Collectible {
         <<abstract>>
-        +onPickedUpBy(player, context)
+        #onPickedUpBy(player, context)
     }
     
     class Coin
-    class PowerUp {
-        -PowerUpType type
-    }
+    class Magnet
+    class EnergyDrink
+    class RevivalCapsule
     
     GameObject <|-- AnimatedObject
     GameObject <|-- Obstacle
     AnimatedObject <|-- Player
     AnimatedObject <|-- Collectible
     Collectible <|-- Coin
-    Collectible <|-- PowerUp
+    Collectible <|-- Magnet
+    Collectible <|-- EnergyDrink
+    Collectible <|-- RevivalCapsule
 
     %% World & Systems
     class GameWorld {
@@ -117,14 +145,15 @@ classDiagram
         +renderFrame() RenderFrame
     }
 
-    class PhysicsSystem {
-        +update(world, fixedDt)
+    class GameSession {
+        +update(dt, input)
+        +snapshot() PhysicsSnapshot
     }
     class CollisionSystem {
-        +update(world, eventBus)
+        +update()
     }
     class RenderSystem {
-        +render(world, score, particles, effects)
+        +render(snapshot, particles)
         -drawObjects()
     }
 
@@ -148,19 +177,22 @@ classDiagram
     %% Game State Machine
     class GameState {
         <<interface>>
-        +update(fixedDt)
+        +update(dt)
         +render()
-        +handleInput()
     }
     class GameStateManager {
-        +changeState(newState)
+        +setState(stateId, payload)
     }
+    class LoginState
+    class MainMenuState
     class PlayingState
-    class MenuState
+    class ShopState
     class GameOverState
 
+    GameState <|.. LoginState
+    GameState <|.. MainMenuState
     GameState <|.. PlayingState
-    GameState <|.. MenuState
+    GameState <|.. ShopState
     GameState <|.. GameOverState
     GameStateManager --> GameState : Manages
 
@@ -171,15 +203,18 @@ classDiagram
     }
     
     GameLoop --> GameStateManager
-    PlayingState --> GameWorld
-    PlayingState --> PhysicsSystem
-    PlayingState --> CollisionSystem
+    PlayingState --> GameSession
+    GameSession --> GameWorld
+    GameSession --> CollisionSystem
     PlayingState --> RenderSystem
 ```
 
 ### Key Technical Highlights
 
-- **Decoupled Render Pipeline**: The physical logic produces `RenderSnapshot` arrays which are safely passed across thread boundaries and interpolated dynamically to match high-refresh-rate monitors.
-
-- **Massive Parallelism**: Java 8 `parallelStream` is leveraged to calculate hundreds of 3D-to-2D matrix projections, depth-sorting, and frustum culling concurrently across multiple CPU cores before hitting the GPU.
-- **Smart Garbage Collection Avoidance**: Sub-systems aggressively reuse bounding boxes and buffer lists to avoid Eden-space GC spikes during intense gameplay.
+- **Decoupled Render Pipeline**: The physics thread publishes immutable `RenderFrame` snapshot pairs that the render thread interpolates between, so drawing never touches mutable entity state.
+- **Event-Driven Systems**: Gameplay systems communicate through a typed `EventBus` (coin pickups, hits, score bonuses) instead of direct references, keeping systems independently testable.
+- **Session Encapsulation**: One `GameSession` object wires the world, spawning, collisions, score and effects for a single run — states above it only start, snapshot, and settle runs.
+- **Secure Accounts**: Passwords are salted and hashed with PBKDF2; the store loads legacy files tolerantly and upgrades old plaintext records on login.
+- **Chunk-Based Level Generation**: The endless track is assembled from a weighted library of 30 hand-designed chunks (obstacle patterns, coin arcs, pickup drops, sweeping obstacles) gated by difficulty and elapsed time, so runs stay varied but fair.
+- **Mission System**: A `MissionService` subscribes to gameplay events on the EventBus and draws 3 of 5 mission templates per run — no gameplay system knows missions exist, keeping the feature fully decoupled and unit-testable.
+- **Unit-Tested Core**: The projection math, score/coin economy, effect lifecycle, revive rules, mission logic, password hashing and account persistence are covered by a headless JUnit 5 suite with JaCoCo coverage reporting.

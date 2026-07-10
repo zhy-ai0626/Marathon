@@ -48,6 +48,7 @@ public class MainMenuState implements GameState {
             else if (btnHard().contains(mx, my)) startGame(Config.Difficulty.HARD);
             else if (Session.isLoggedIn() && btnShop().contains(mx, my)) gsm.setState(StateId.SHOP);
             else if (btnInstruction().contains(mx, my)) gsm.setState(StateId.INSTRUCTION);
+            else if (btnLeaderboard().contains(mx, my)) gsm.setState(StateId.LEADERBOARD);
             else if (btnIdentity().contains(mx, my)) {
                 if (!Session.isGuest()) Session.logout();
                 gsm.setState(StateId.LOGIN);
@@ -76,6 +77,7 @@ public class MainMenuState implements GameState {
         UIUtils.drawNeoButton(gc, input, btnHard());
         
         UIUtils.drawNeoButton(gc, input, btnInstruction());
+        UIUtils.drawNeoButton(gc, input, btnLeaderboard());
         if (Session.isLoggedIn()) {
             UIUtils.drawNeoButton(gc, input, btnShop());
         }
@@ -143,7 +145,11 @@ public class MainMenuState implements GameState {
         return new UIUtils.NeoBtn(90, 780, 240, 60, UIUtils.WHITE, "HOW TO PLAY", 22);
     }
     
-    private UIUtils.NeoBtn btnShop() { 
+    private UIUtils.NeoBtn btnLeaderboard() {
+        return new UIUtils.NeoBtn(90, 855, 400, 60, UIUtils.GREEN, "LEADERBOARD", 22);
+    }
+
+    private UIUtils.NeoBtn btnShop() {
         return new UIUtils.NeoBtn(350, 780, 140, 60, UIUtils.WHITE, "SHOP", 22); 
     }
     

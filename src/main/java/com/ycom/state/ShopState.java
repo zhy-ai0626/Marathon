@@ -1,8 +1,7 @@
 package com.ycom.state;
 
-import com.ycom.account.Account;
-import com.ycom.account.AccountStore;
-import com.ycom.account.Session;
+import com.ycom.account.PlayerProfile;
+import com.ycom.account.PlayerSkin;
 import com.ycom.core.Config;
 import com.ycom.resource.AssetManager;
 import com.ycom.resource.AudioManager;
@@ -17,18 +16,22 @@ import javafx.scene.text.TextAlignment;
 
 public class ShopState implements GameState {
     public static final int CAPSULE_PRICE = 300;
-    
+    public static final int HEAD_START_PRICE = 150;
+
     private final GameStateManager gsm;
     private final Canvas canvas;
     private final InputSystem input;
+    private final PlayerProfile profile;
     private String flashMessage = "";
     private double flashTimer = 0.0;
     private double time = 0.0;
+    private int skinIndex = 0;
 
-    public ShopState(GameStateManager gsm, Canvas canvas, InputSystem input) {
+    public ShopState(GameStateManager gsm, Canvas canvas, InputSystem input, PlayerProfile profile) {
         this.gsm = gsm;
         this.canvas = canvas;
         this.input = input;
+        this.profile = profile;
     }
 
     @Override
@@ -36,6 +39,7 @@ public class ShopState implements GameState {
         flashMessage = "";
         flashTimer = 0.0;
         time = 0.0;
+        skinIndex = profile.selectedSkin().ordinal();
     }
 
     @Override public void onExit() {}
@@ -57,24 +61,72 @@ public class ShopState implements GameState {
         }
         if (btnBuyCapsule().contains(input.getMouseX(), input.getMouseY())) {
             tryBuyCapsule();
+            return;
+        }
+        if (btnSkinPrev().contains(input.getMouseX(), input.getMouseY())) {
+            skinIndex = (skinIndex + PlayerSkin.values().length - 1) % PlayerSkin.values().length;
+            return;
+        }
+        if (btnSkinNext().contains(input.getMouseX(), input.getMouseY())) {
+            skinIndex = (skinIndex + 1) % PlayerSkin.values().length;
+            return;
+        }
+        if (btnSkinAction().contains(input.getMouseX(), input.getMouseY())) {
+            trySkinAction();
+            return;
+        }
+        if (btnBuyHeadStart().contains(input.getMouseX(), input.getMouseY())) {
+            tryBuyHeadStart();
         }
     }
 
     private void tryBuyCapsule() {
-        if (Session.isGuest() || !Session.isLoggedIn()) {
+        if (!profile.isLoggedIn()) {
             flash("Login required");
             return;
         }
-        Account acc = Session.current();
-        if (acc.getCoins() < CAPSULE_PRICE) {
+        if (!profile.buyCapsule(CAPSULE_PRICE)) {
             flash("Not enough coins");
             return;
         }
-        acc.trySpendCoins(CAPSULE_PRICE);
-        acc.addCapsules(1);
-        AccountStore.save();
         AudioManager.playSfx("coin");
         flash("Capsule purchased!");
+    }
+
+    private void trySkinAction() {
+        PlayerSkin skin = PlayerSkin.values()[skinIndex];
+        if (!profile.isLoggedIn()) {
+            flash("Login required");
+            return;
+        }
+        if (profile.ownsSkin(skin)) {
+            if (profile.selectedSkin() == skin) {
+                flash("Already in use");
+            } else if (profile.selectSkin(skin)) {
+                AudioManager.playSfx("coin");
+                flash("Skin equipped!");
+            }
+            return;
+        }
+        if (profile.buySkin(skin)) {
+            AudioManager.playSfx("coin");
+            flash("Skin purchased!");
+        } else {
+            flash("Not enough coins");
+        }
+    }
+
+    private void tryBuyHeadStart() {
+        if (!profile.isLoggedIn()) {
+            flash("Login required");
+            return;
+        }
+        if (!profile.buyHeadStart(HEAD_START_PRICE)) {
+            flash("Not enough coins");
+            return;
+        }
+        AudioManager.playSfx("coin");
+        flash("Head start purchased!");
     }
 
     private void flash(String msg) {
@@ -103,8 +155,8 @@ public class ShopState implements GameState {
         double startY = 395;
         
         drawCapsuleCard(gc, startX, startY);
-        drawComingSoonCard(gc, startX + w + gap, startY, "Skins", AssetManager.playerImage(), UIUtils.CYAN);
-        drawComingSoonCard(gc, startX + 2 * (w + gap), startY, "Boosts", AssetManager.spriteIcon(), UIUtils.PINK);
+        drawSkinsCard(gc, startX + w + gap, startY);
+        drawBoostsCard(gc, startX + 2 * (w + gap), startY);
 
         UIUtils.drawNeoButton(gc, input, btnBack());
         drawFlash(gc);
@@ -114,14 +166,14 @@ public class ShopState implements GameState {
 
     private void drawWalletBar(GraphicsContext gc) {
         String text;
-        if (Session.isGuest() || !Session.isLoggedIn()) {
+        if (!profile.isLoggedIn()) {
             text = "GUEST MODE (LOGIN TO BUY)";
         } else {
-            Account acc = Session.current();
-            text = "COINS: " + acc.getCoins() + "    CAPSULES: " + acc.getCapsules();
+            text = "COINS: " + profile.coins() + "    CAPSULES: " + profile.capsules()
+                    + "    HEAD STARTS: " + profile.headStarts();
         }
-        
-        double w = 900, h = 68;
+
+        double w = 1100, h = 68;
         double x = (Config.LOGICAL_WIDTH - w) / 2.0;
         double y = 150;
 
@@ -158,31 +210,57 @@ public class ShopState implements GameState {
         UIUtils.drawNeoButton(gc, input, btnBuyCapsule());
     }
 
-    private void drawComingSoonCard(GraphicsContext gc, double x, double y, String title, String icon, Color c) {
-        drawNeoPanel(gc, x, y, 540, 360, c);
+    private void drawSkinsCard(GraphicsContext gc, double x, double y) {
+        drawNeoPanel(gc, x, y, 540, 360, UIUtils.CYAN);
 
-        if (icon != null) {
-            gc.setGlobalAlpha(0.4);
-            com.ycom.resource.AssetManager.draw(gc, icon, x + 200, y + 40, 140, 140);
-            gc.setGlobalAlpha(1.0);
-        }
+        PlayerSkin skin = PlayerSkin.values()[skinIndex];
+        drawSkinPreview(gc, skin, x + 200, y + 30, 140, 150);
 
         gc.setFill(UIUtils.BORDER);
         gc.setTextAlign(TextAlignment.CENTER);
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 34.0));
-        gc.fillText(title.toUpperCase(), x + 270, y + 210);
+        gc.fillText("SKIN: " + skin.displayName(), x + 270, y + 210);
+
+        gc.setFont(Font.font("Arial Black", FontWeight.NORMAL, 22.0));
+        String status;
+        if (profile.selectedSkin() == skin) {
+            status = "IN USE";
+        } else if (profile.ownsSkin(skin)) {
+            status = "OWNED";
+        } else {
+            status = "COST: " + skin.price() + " COINS";
+        }
+        gc.fillText(status, x + 270, y + 250);
+
+        UIUtils.drawNeoButton(gc, input, btnSkinPrev());
+        UIUtils.drawNeoButton(gc, input, btnSkinNext());
+        UIUtils.drawNeoButton(gc, input, btnSkinAction());
+    }
+
+    private void drawSkinPreview(GraphicsContext gc, PlayerSkin skin, double x, double y, double w, double h) {
+        if (skin == PlayerSkin.CLASSIC) {
+            int frame = (int) (time * 12.0) % Math.max(1, AssetManager.frameCount("run"));
+            AssetManager.drawSpriteFrame(gc, "run", frame, x, y, w, h);
+        } else {
+            int frame = (int) (time * 8.0) % 2 + 1;
+            AssetManager.draw(gc, AssetManager.runnerFrame(skin.id(), frame), x, y, w, h);
+        }
+    }
+
+    private void drawBoostsCard(GraphicsContext gc, double x, double y) {
+        drawNeoPanel(gc, x, y, 540, 360, UIUtils.PINK);
+
+        com.ycom.resource.AssetManager.draw(gc, AssetManager.spriteIcon(), x + 200, y + 40, 140, 140);
 
         gc.setFill(UIUtils.BORDER);
-        gc.fillRect(x + 130 + 4, y + 260 + 4, 280, 60);
-        gc.setFill(UIUtils.WHITE);
-        gc.fillRect(x + 130, y + 260, 280, 60);
-        gc.setStroke(UIUtils.BORDER);
-        gc.setLineWidth(3.0);
-        gc.strokeRect(x + 130, y + 260, 280, 60);
-        
-        gc.setFill(UIUtils.BORDER);
-        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 26.0));
-        gc.fillText("COMING SOON", x + 270, y + 300);
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 34.0));
+        gc.fillText("HEAD START", x + 270, y + 210);
+
+        gc.setFont(Font.font("Arial Black", FontWeight.NORMAL, 22.0));
+        gc.fillText("COST: " + HEAD_START_PRICE + " COINS  (SPEED BOOST AT START)", x + 270, y + 250);
+
+        UIUtils.drawNeoButton(gc, input, btnBuyHeadStart());
     }
 
     private void drawNeoPanel(GraphicsContext gc, double x, double y, double w, double h, Color c) {
@@ -213,6 +291,37 @@ public class ShopState implements GameState {
         double w = 540, h = 360, gap = 40;
         double startX = (Config.LOGICAL_WIDTH - (3 * w + 2 * gap)) / 2.0;
         return new UIUtils.NeoBtn(startX + (w - 240) / 2.0, 395 + h - 80 - 15, 240, 70, UIUtils.WHITE, "BUY", 24);
+    }
+
+    private double skinsCardX() {
+        double w = 540, gap = 40;
+        return (Config.LOGICAL_WIDTH - (3 * w + 2 * gap)) / 2.0 + w + gap;
+    }
+
+    private UIUtils.NeoBtn btnSkinPrev() {
+        return new UIUtils.NeoBtn(skinsCardX() + 30, 395 + 75, 60, 70, UIUtils.WHITE, "<", 28);
+    }
+
+    private UIUtils.NeoBtn btnSkinNext() {
+        return new UIUtils.NeoBtn(skinsCardX() + 540 - 90, 395 + 75, 60, 70, UIUtils.WHITE, ">", 28);
+    }
+
+    private UIUtils.NeoBtn btnSkinAction() {
+        PlayerSkin skin = PlayerSkin.values()[skinIndex];
+        String label;
+        if (profile.selectedSkin() == skin) {
+            label = "IN USE";
+        } else if (profile.ownsSkin(skin)) {
+            label = "SELECT";
+        } else {
+            label = "BUY";
+        }
+        return new UIUtils.NeoBtn(skinsCardX() + (540 - 240) / 2.0, 395 + 360 - 80 - 15, 240, 70, UIUtils.WHITE, label, 24);
+    }
+
+    private UIUtils.NeoBtn btnBuyHeadStart() {
+        double x = skinsCardX() + 540 + 40;
+        return new UIUtils.NeoBtn(x + (540 - 240) / 2.0, 395 + 360 - 80 - 15, 240, 70, UIUtils.WHITE, "BUY", 24);
     }
 
     private UIUtils.NeoBtn btnBack() {

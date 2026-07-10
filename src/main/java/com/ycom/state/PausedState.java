@@ -32,8 +32,7 @@ public class PausedState implements GameState {
             return;
         }
         if (input.isKeyJustPressed(KeyCode.Q)) {
-            AudioManager.stopBGM();
-            gsm.setState(StateId.MENU);
+            quitToMenu();
             return;
         }
 
@@ -41,10 +40,18 @@ public class PausedState implements GameState {
             if (btnResume().contains(input.getMouseX(), input.getMouseY())) {
                 gsm.setState(StateId.PLAYING);
             } else if (btnQuit().contains(input.getMouseX(), input.getMouseY())) {
-                AudioManager.stopBGM();
-                gsm.setState(StateId.MENU);
+                quitToMenu();
             }
         }
+    }
+
+    private void quitToMenu() {
+        AudioManager.stopBGM();
+        // Settle the abandoned run so collected coins are not lost.
+        if (gsm.getState(StateId.PLAYING) instanceof PlayingState playing) {
+            playing.abandonRun();
+        }
+        gsm.setState(StateId.MENU);
     }
 
     @Override

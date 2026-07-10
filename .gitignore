@@ -40,3 +40,8 @@ build/
 
 out/
 .idea/workspace.xml
+.idea/
+target/
+out/
+*.class
+.DS_Store

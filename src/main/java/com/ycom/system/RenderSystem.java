@@ -23,6 +23,15 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import com.ycom.state.UIUtils;
 
+/**
+ * Draws a complete frame of the running game onto the JavaFX canvas.
+ *
+ * <p>Renders in painter order: sky/scene backdrop, track, world objects
+ * sorted far-to-near through the {@link com.ycom.render.Projector}, the
+ * player (with the account-selected skin, falling back to the classic
+ * sprite sheets), particles, then the HUD overlay. Stateless between
+ * frames apart from the projector and the chosen skin.
+ */
 public class RenderSystem {
     private final Canvas canvas;
     private final double cx;
@@ -33,9 +42,15 @@ public class RenderSystem {
     private final Camera camera = new Camera(0.0, 0.0, 0.0);
     private final List<RenderSnapshot> objectBuffer = new ArrayList<>();
     private final com.ycom.render.RendererRegistry registry = new com.ycom.render.RendererRegistry();
+    private final com.ycom.account.PlayerSkin skin;
     private WritableImage backgroundCache;
 
     public RenderSystem(Canvas canvas) {
+        this(canvas, com.ycom.account.PlayerSkin.CLASSIC);
+    }
+
+    public RenderSystem(Canvas canvas, com.ycom.account.PlayerSkin skin) {
+        this.skin = skin == null ? com.ycom.account.PlayerSkin.CLASSIC : skin;
         this.canvas = canvas;
         this.cx = Config.LOGICAL_WIDTH / 2.0;
         this.horizonY = Config.LOGICAL_HEIGHT * 0.38;
@@ -185,6 +200,16 @@ public class RenderSystem {
                 frameCount = AssetManager.frameCount("slide");
             }
             default -> {
+                // Purchased skins only restyle the plain running pose; the
+                // jump/slide/boost sheets stay shared across all skins.
+                if (skin != com.ycom.account.PlayerSkin.CLASSIC) {
+                    int parity = currentFrame(player.animationTime(), 2, 8.0);
+                    String frameKey = AssetManager.runnerFrame(skin.id(), parity + 1);
+                    if (AssetManager.exists(frameKey)) {
+                        com.ycom.resource.AssetManager.draw(gc, frameKey, p.x() - p.width() / 2.0, p.y() - p.height() / 2.0, p.width(), p.height());
+                        return;
+                    }
+                }
                 sheet = "run";
                 frameCount = AssetManager.frameCount("run");
             }
@@ -196,14 +221,7 @@ public class RenderSystem {
             return;
         }
 
-        String playerImage = "player";
-        if (playerImage != null) {
-            com.ycom.resource.AssetManager.draw(gc, playerImage, p.x() - p.width() / 2.0, p.y() - p.height() / 2.0, p.width(), p.height());
-            return;
-        }
-
-        gc.setFill(Color.CORNFLOWERBLUE);
-        gc.fillRoundRect(p.x() - p.width() / 2.0, p.y() - p.height() / 2.0, p.width(), p.height(), 12.0, 12.0);
+        com.ycom.resource.AssetManager.draw(gc, "player", p.x() - p.width() / 2.0, p.y() - p.height() / 2.0, p.width(), p.height());
     }
 
     private int currentFrame(double animationTime, int frameCount, double framesPerSecond) {
@@ -215,13 +233,7 @@ public class RenderSystem {
 
     private void drawCoin(GraphicsContext gc, Projection p) {
         double size = Math.max(6.0, Math.min(p.width(), p.height()));
-        String coinImage = "coin";
-
-        if (coinImage != null) {
-            com.ycom.resource.AssetManager.draw(gc, coinImage, p.x() - size / 2.0, p.y() - size / 2.0, size, size);
-            return;
-        }
-
+        com.ycom.resource.AssetManager.draw(gc, "coin", p.x() - size / 2.0, p.y() - size / 2.0, size, size);
     }
 
     private static final double POWERUP_ICON_SCALE = 1.3;
@@ -432,9 +444,5 @@ public class RenderSystem {
     private double positiveMod(double value, double mod) {
         double result = value % mod;
         return result < 0.0 ? result + mod : result;
-    }
-
-    public void setAlpha(double alpha) {
-        this.projector.setAlpha(alpha);
     }
 }

@@ -339,6 +339,84 @@ public final class ChunkLibrary {
             true, true, true
     );
 
+    public static final Chunk SWEEPER_GATE = new Chunk(
+            "SWEEPER_GATE",
+            MED_HARD,
+            14.0,
+            15,
+            25.0,
+            List.of(
+                    new EntitySpec(6.0, 0, EntityType.MOVING_OBSTACLE),
+                    new EntitySpec(9.0, 0, EntityType.COIN),
+                    new EntitySpec(11.0, 0, EntityType.COIN),
+                    new EntitySpec(13.0, 0, EntityType.COIN)
+            ),
+            false, false, false
+    );
+
+    public static final Chunk DOUBLE_SWEEPER = new Chunk(
+            "DOUBLE_SWEEPER",
+            HARD_ONLY,
+            20.0,
+            10,
+            70.0,
+            List.of(
+                    new EntitySpec(4.0, 0, EntityType.MOVING_OBSTACLE),
+                    new EntitySpec(8.0, 0, EntityType.COIN),
+                    new EntitySpec(10.0, 0, EntityType.COIN),
+                    new EntitySpec(14.0, 0, EntityType.MOVING_OBSTACLE),
+                    new EntitySpec(17.0, 0, EntityType.COIN),
+                    new EntitySpec(19.0, 0, EntityType.COIN)
+            ),
+            false, false, false
+    );
+
+    public static final Chunk SWEEPER_COIN_RUSH = new Chunk(
+            "SWEEPER_COIN_RUSH",
+            MED_HARD,
+            16.0,
+            12,
+            30.0,
+            buildSweeperCoinRush(),
+            false, false, false
+    );
+
+    public static final Chunk RAMP_RIDGE_RUN = new Chunk(
+            "RAMP_RIDGE_RUN",
+            MED_HARD,
+            26.0,
+            12,
+            35.0,
+            List.of(
+                    new EntitySpec(7.5, -1, EntityType.CONTAINER_WITH_RAMP),
+                    new EntitySpec(6.0, -1, 3.3, EntityType.COIN),
+                    new EntitySpec(8.0, -1, 3.3, EntityType.COIN),
+                    new EntitySpec(10.0, -1, 3.3, EntityType.COIN),
+                    new EntitySpec(18.0, 1, EntityType.CONTAINER_WITH_RAMP),
+                    new EntitySpec(16.5, 1, 3.3, EntityType.COIN),
+                    new EntitySpec(18.5, 1, 3.3, EntityType.COIN),
+                    new EntitySpec(20.5, 1, 3.3, EntityType.COIN)
+            ),
+            false, true, false
+    );
+
+    public static final Chunk HURDLE_RHYTHM = new Chunk(
+            "HURDLE_RHYTHM",
+            ALL_DIFF,
+            18.0,
+            18,
+            0.0,
+            List.of(
+                    new EntitySpec(2.0, 0, EntityType.JUMP_OBSTACLE),
+                    new EntitySpec(5.0, 0, EntityType.COIN),
+                    new EntitySpec(8.0, 0, EntityType.JUMP_OBSTACLE),
+                    new EntitySpec(11.0, 0, EntityType.COIN),
+                    new EntitySpec(14.0, 0, EntityType.JUMP_OBSTACLE),
+                    new EntitySpec(17.0, 0, EntityType.COIN)
+            ),
+            true, true, false
+    );
+
     public static final List<Chunk> ALL = List.of(
             MIXED_SAFE_ROW,
             COIN_HIGHWAY_3LANE,
@@ -364,7 +442,12 @@ public final class ChunkLibrary {
             MAGNET_PICKUP,
             TREADMILL_PICKUP,
             REVIVAL_PICKUP,
-            RANDOM_BOX_PICKUP
+            RANDOM_BOX_PICKUP,
+            SWEEPER_GATE,
+            DOUBLE_SWEEPER,
+            SWEEPER_COIN_RUSH,
+            RAMP_RIDGE_RUN,
+            HURDLE_RHYTHM
     );
 
     private static List<EntitySpec> buildCoinHighway() {
@@ -421,6 +504,17 @@ public final class ChunkLibrary {
         for (int lane = -1; lane <= 1; lane++) {
             list.add(new EntitySpec(4.0, lane, EntityType.SLIDE_OBSTACLE));
             addSlideLine(list, 4.0, lane);
+        }
+        return list;
+    }
+
+    private static List<EntitySpec> buildSweeperCoinRush() {
+        List<EntitySpec> list = new ArrayList<>();
+        list.add(new EntitySpec(4.0, 0, EntityType.MOVING_OBSTACLE));
+        for (int lane = -1; lane <= 1; lane++) {
+            for (int i = 0; i < 4; i++) {
+                list.add(new EntitySpec(8.0 + i * 2.0, lane, EntityType.COIN));
+            }
         }
         return list;
     }

@@ -8,8 +8,6 @@ import java.util.Random;
 
 public class SceneScheduler {
     private static final List<Chunk> FILLER_POOL = List.of(
-            ChunkLibrary.MAGNET_PICKUP,
-            ChunkLibrary.ENERGY_DRINK_PICKUP,
             ChunkLibrary.MIXED_SAFE_ROW,
             ChunkLibrary.SINGLE_LANE_COIN_STRING,
             ChunkLibrary.JUMP_COIN_REWARD,

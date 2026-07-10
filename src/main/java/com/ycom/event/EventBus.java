@@ -1,14 +1,20 @@
 package com.ycom.event;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Queue;
 
+/**
+ * Synchronous publish/subscribe hub decoupling gameplay systems.
+ *
+ * <p>Listeners register per concrete {@link GameEvent} class and are
+ * invoked immediately on the publisher's thread when a matching event is
+ * {@link #publish(GameEvent) published}. There is no queueing and no
+ * inheritance matching: an event only reaches listeners subscribed to its
+ * exact runtime class.
+ */
 public final class EventBus {
-    private static final int MAX_EVENTS_PER_DISPATCH = 1024;
 
     private final Map<Class<? extends GameEvent>, List<EventListener<? extends GameEvent>>> listeners = new HashMap<>();
 

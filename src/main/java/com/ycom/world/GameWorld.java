@@ -12,6 +12,17 @@ import com.ycom.system.InputSystem;
 import com.ycom.core.Config;
 import com.ycom.event.EventBus;
 
+/**
+ * The simulated 3D world of one run: the player plus all live objects.
+ *
+ * <p>Each {@link #update} tick merges newly spawned objects, updates the
+ * player and every active object, applies magnet attraction to coins,
+ * despawns objects left behind the player, and finally publishes an
+ * immutable {@link RenderFrame} snapshot pair so the render thread can
+ * interpolate positions without touching mutable entity state.
+ * Objects spawned via {@link #addObject} become visible to gameplay on
+ * the next update.
+ */
 public class GameWorld {
     private final Player player;
     private final List<GameObject> objects = new ArrayList<>();

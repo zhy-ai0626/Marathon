@@ -43,7 +43,13 @@ public class GameApp extends Application {
     public void stop() throws Exception {
         if (gameLoop != null) {
             gameLoop.stop();
+            // Settle a run that was still in progress so its coins survive shutdown.
+            if (gameLoop.getStateManager().getState(com.ycom.state.StateId.PLAYING)
+                    instanceof com.ycom.state.PlayingState playing) {
+                playing.abandonRun();
+            }
         }
+        AccountStore.save();
     }
 
     public static void main(String[] args) {

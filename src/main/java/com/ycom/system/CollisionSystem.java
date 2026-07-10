@@ -7,6 +7,15 @@ import com.ycom.entity.GameObject;
 import com.ycom.event.EventBus;
 import java.util.List;
 
+/**
+ * Detects player-versus-object collisions each tick.
+ *
+ * <p>Tests the player's AABB against every active object in the
+ * {@link GameWorld} and, on overlap, notifies both parties via their
+ * {@code onCollision} callbacks (pickups collect themselves, obstacles
+ * report a hit). Consequences such as game over are raised as events by
+ * the entities, not decided here.
+ */
 public class CollisionSystem {
     private final GameWorld world;
     private final EventBus eventBus;

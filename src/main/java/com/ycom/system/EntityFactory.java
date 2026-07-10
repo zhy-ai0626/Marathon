@@ -4,6 +4,7 @@ import com.ycom.core.Config;
 import com.ycom.entity.Coin;
 import com.ycom.entity.EnergyDrink;
 import com.ycom.entity.Magnet;
+import com.ycom.entity.MovingObstacle;
 import com.ycom.entity.Obstacle;
 import com.ycom.entity.RandomItem;
 import com.ycom.entity.RevivalCapsule;
@@ -33,6 +34,7 @@ public class EntityFactory {
                     x, 0.0, z,
                     Config.LANE_BLOCK_WIDTH, Config.LANE_BLOCK_HEIGHT, Config.LANE_BLOCK_DEPTH,
                     Color.DARKRED, Obstacle.AvoidMethod.CHANGE_LANE));
+            case MOVING_OBSTACLE -> world.addObject(new MovingObstacle(x, z));
             case CONTAINER_WITH_RAMP -> {
                 world.addObject(new Obstacle(
                         x, 0.0, z,

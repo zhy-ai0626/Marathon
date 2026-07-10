@@ -5,9 +5,18 @@ import com.ycom.event.CoinCollectedEvent;
 import com.ycom.event.EventBus;
 import com.ycom.event.ScoreAddEvent;
 
+/**
+ * Tracks score and coin economy for a single run.
+ *
+ * <p>Score = forward distance (scaled by the player's current score
+ * multiplier; backwards movement never subtracts) + bonus points from
+ * {@code CoinCollectedEvent} / {@code ScoreAddEvent} subscriptions.
+ * The coin wallet is seeded from the account at run start and can be
+ * spent mid-run (e.g. coin revives); {@code runCoinsEarned} separately
+ * counts coins collected this run so settlement credits the account
+ * correctly even after spending.
+ */
 public class ScoreSystem {
-    private static volatile int highScore = 0;
-
     private final Player player;
     private volatile double distance = 0.0;
     private double lastPlayerZ = 0.0;
@@ -29,7 +38,6 @@ public class ScoreSystem {
         double delta = Math.max(0.0, playerZ - lastPlayerZ);
         distance += delta * player.currentScoreMultiplier();
         lastPlayerZ = playerZ;
-        highScore = Math.max(highScore, getScore());
     }
 
     public boolean trySpendCoins(int amount) {
@@ -54,9 +62,5 @@ public class ScoreSystem {
 
     public int getScore() {
         return (int) distance + bonusScore;
-    }
-
-    public int getHighScore() {
-        return highScore;
     }
 }

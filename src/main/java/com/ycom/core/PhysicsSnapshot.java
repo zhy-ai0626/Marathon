@@ -9,6 +9,7 @@ public record PhysicsSnapshot(
     RenderFrame renderFrame,
     int score,
     int coins,
+    int runCoins,
     double playerZ,
     int revivalCount,
     double worldRate,
@@ -16,5 +17,6 @@ public record PhysicsSnapshot(
     boolean awaitingRevival,
     double deathTimer,
     List<ParticleSystem.Shard> particles,
-    List<PowerUpEffect> effects
+    List<PowerUpEffect> effects,
+    List<com.ycom.system.mission.Mission> missions
 ) {}
