@@ -1,167 +1,118 @@
+**English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)
+
+<div align="center">
+
 # You Can't Outrun Me! (YCOM)
 
-An endless 3D perspective runner game built entirely in JavaFX. Experience high-speed dodging, collecting, and survival in a dynamically generated 3D world with a unique Ukiyo-e aesthetic!
+**An endless 3D-perspective runner built entirely in JavaFX, with a Ukiyo-e look**
 
-**Version 2.0.0** — see [CHANGELOG.md](CHANGELOG.md) for what's new and
-[docs/v2/ARCHITECTURE.md](docs/v2/ARCHITECTURE.md) for the technical deep dive.
+![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
+![JavaFX](https://img.shields.io/badge/JavaFX-23-007396)
+![Maven](https://img.shields.io/badge/build-Maven-C71A36?logo=apachemaven&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-185%20JUnit%205-25A162?logo=junit5&logoColor=white)
+![Version](https://img.shields.io/badge/version-2.0.0-blue)
 
-## Gameplay Overview
+<img src="screenshots/screenshot_gameplay.png" alt="Gameplay" width="720">
 
-**"You Can't Outrun Me!"** is a fast-paced infinite runner where players must navigate a continuously generating 3-lane track.
+</div>
 
-- **Dodge & Survive**: Use keyboard controls to switch lanes, jump over barricades, and slide under high containers.
-- **Sweeping Obstacles**: Purple sweeper blocks patrol sideways across all three lanes — time your lane change through the moving gap (or smash through them while boosted).
-- **Dynamic Speed**: The game speed progressively increases, testing your reflexes to the absolute limit.
-- **Run Missions**: Every run picks 3 random missions (collect coins, run distance, reach a score, grab power-ups, smash obstacles while boosted). Live progress is shown on the HUD and completed missions pay bonus coins at the end of the run.
-- **Leaderboard**: A top-10 high-score board built from all local accounts, with your own row highlighted — visible even before logging in.
-- **Power-Ups**: Collect magnets, energy drinks (sprint/invincibility), score multipliers, and revival capsules to maximize your high score.
-- **Accounts & Progression**: Register/login with PBKDF2-hashed passwords; coins, capsules, high scores, skins and head starts persist across sessions.
-- **Shop**: Spend earned coins on revival capsules, five character skins, and Head Start boosts (a speed burst at the start of the next run).
-- **Revive System**: After dying, spend a revival capsule or coins (escalating cost ladder) to continue the run with brief invincibility.
-- **Optimized Rendering**: A custom-built 3D projection engine runs on the JavaFX Canvas, with physics on a fixed-timestep background thread and interpolated render snapshots for smooth motion.
-- **Game Modes**: ENDLESS (chapter-based pacing, no forced win), TARGET RUN (classic 10,000-point win) and DAILY CHALLENGE (one fixed seed per UTC day — everyone races the same track and theme).
-- **Flow Combo**: Near-misses, coin streaks and boosted smashes build a flow meter with a score multiplier; getting hit resets it.
-- **Replay & Ghost**: Every run records its seed and inputs — watch your best run back, or race against its translucent ghost.
-- **Themes**: Three visual worlds — Classic Ukiyo-e, Neon City (Tokyo night) and Subway (procedural tunnel); presentation-only, fairness untouched.
-- **Tutorial & Settings**: A guided first-run tutorial (replayable), plus persisted settings for volumes, fullscreen, UI scale, key rebinding, color-blind assist and a developer debug overlay (FPS percentiles, tick metrics, seed/session info).
+---
 
-### Screenshots
+## Overview
 
-**Home Menu**
+Run down an endlessly generated three-lane track: switch lanes, jump and slide to dodge obstacles, grab coins and power-ups, and survive as the speed keeps climbing.
+
+All 3D visuals come from a **custom perspective-projection engine** drawn on a JavaFX Canvas — no 3D engine involved. Physics runs on a fixed-timestep background thread, and the render thread interpolates between snapshots for smooth motion.
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes and [docs/v2/ARCHITECTURE.md](docs/v2/ARCHITECTURE.md) for the technical deep dive.
+
+## Gameplay
+
+| Area | Details |
+|---|---|
+| Core loop | Three lanes; jump barricades, slide under high containers; purple sweepers patrol across all lanes — time your move through the gap |
+| Power-ups | Magnet, energy drink (sprint / invincibility), score multiplier, revival capsule |
+| Modes | **Endless** (chapter pacing), **Target Run** (win at 10,000 points), **Daily Challenge** (one fixed seed per UTC day — everyone runs the same track) |
+| Missions & combo | 3 random missions per run pay bonus coins; near-misses, coin streaks and boosted smashes build a flow multiplier that resets on a hit |
+| Replay & ghost | Every run records its seed and inputs — watch your best run or race its translucent ghost |
+| Progression | Accounts; coins, capsules, high scores and skins persist; shop sells capsules, 5 skins and head starts |
+| Revive | Spend a capsule or coins (escalating cost) to continue with brief invincibility |
+| Leaderboard | Top 10 across all local accounts, visible before login |
+| Themes | Classic Ukiyo-e, Neon City and Subway tunnel — visual only, fairness untouched |
+| Settings | Replayable tutorial, volume, fullscreen, UI scale, key rebinding, color-blind assist, developer debug overlay |
+
+<details>
+<summary><b>Home menu screenshot</b></summary>
+
 ![Home Menu](screenshots/screenshot_home.png)
 
-**Gameplay Action**
-![Gameplay](screenshots/screenshot_gameplay.png)
+</details>
 
----
+## Getting Started
 
-## Project Directory Structure
-
-The project follows a standard Maven directory layout. The codebase is modularized based on a hybrid OOP and ECS (Entity-Component-System) architectural pattern to ensure high performance and maintainability.
-
-```text
-YCOM/
-├── src/
-│   ├── main/
-│   │   ├── java/
-│   │   │   └── com/ycom/
-│   │   │       ├── account/     # Accounts, PBKDF2 password hashing, skins, player profile
-│   │   │       ├── app/         # Application entry point and multi-threaded GameLoop
-│   │   │       ├── core/        # Game configurations and Time management
-│   │   │       ├── entity/      # Core game objects (Player, Coin, Obstacle, pickups)
-│   │   │       ├── event/       # EventBus for decoupled cross-system communication
-│   │   │       ├── render/      # 3D projection math, Cameras, custom ObjectRenderers, DebugOverlay
-│   │   │       ├── replay/      # Replay recording/playback and ghost traces
-│   │   │       ├── resource/    # AssetManager & AudioManager for textures and SFX
-│   │   │       ├── settings/    # GameSettings model, JSON repository, SettingsService
-│   │   │       ├── state/       # Game state machine (Login, Menu, Playing, GameOver, Shop, Settings)
-│   │   │       ├── system/      # Logic Systems (Session, Render, Collision, Input, Spawner, Missions)
-│   │   │       ├── theme/       # TrackTheme visual definitions
-│   │   │       ├── util/        # GameLog lightweight logging
-│   │   │       └── world/       # GameWorld state container holding active entities
-│   │   └── resources/
-│   │       └── assets/          # Static assets (packaged into the final executable Jar)
-│   │           ├── audio/       # BGM and SFX (.wav, .mp3)
-│   │           └── textures/    # UI and 3D object textures (.png, .jpg)
-│   │               └── runners/ # Sprite sheets for character running animations
-│   └── test/
-│       └── java/                # JUnit 5 unit tests (185 tests + 3 stress tests)
-├── docs/v2/                     # Architecture, implementation plan, progress log
-├── packaging/                   # jpackage installer scripts (macOS/Linux + Windows)
-├── pom.xml                      # Maven build configuration and dependencies
-├── CHANGELOG.md                 # Release notes
-└── README.md                    # Project documentation
-```
-
----
-
-## Build, Run & Test
-
-Requires JDK 21+ (JavaFX 23 is pulled in as a Maven dependency). The Maven
-Wrapper is included — no system Maven needed.
+Requires **JDK 21+**. JavaFX 23 is pulled in by Maven, and the Maven Wrapper is included — no system Maven needed.
 
 ```bash
-./mvnw javafx:run      # launch the game
-./mvnw test            # run the JUnit 5 unit test suite (185 tests)
-./mvnw test -Pstress   # 100,000-seed track reachability stress suite
-./mvnw verify          # tests + JaCoCo coverage report (target/site/jacoco)
+git clone https://github.com/zhy-ai0626/Marathon.git
+cd Marathon
+./mvnw javafx:run          # on Windows: mvnw.cmd javafx:run
 ```
 
-### Native installers (jpackage)
+### Tests
 
 ```bash
-bash packaging/build-installer.sh                                  # macOS .dmg / Linux app-image
+./mvnw test                # 185 JUnit 5 unit tests
+./mvnw test -Pstress       # 100,000-seed track reachability stress suite
+./mvnw verify              # tests + JaCoCo coverage report (target/site/jacoco)
+```
+
+### Native installers
+
+```bash
+bash packaging/build-installer.sh                                        # macOS .dmg / Linux app-image
 powershell -ExecutionPolicy Bypass -File packaging\build-installer.ps1   # Windows .msi (needs WiX)
 ```
 
-Both scripts stage the application jar and its runtime dependencies via the
-`installer` Maven profile and bundle a Java runtime with `jpackage`; the
-installer lands in `dist/` (gitignored). Each installer must be built on its
-own platform — jpackage cannot cross-build.
+The scripts use `jpackage` to bundle the app with a Java runtime into `dist/`. Each installer must be built on its own platform.
 
 ### Saved data
 
-All player data lives in `~/.marathon_runner/` as versioned JSON
-(`schemaVersion` field, automatic forward migration, newer-schema files are
-never overwritten): account profiles, `settings.json`, and recorded replays.
-Passwords are stored as PBKDF2 hashes. Legacy 1.0 `accounts.dat` files
-(8 semicolon-separated fields per line —
-`username;passwordHash;coins;capsules;highScore;ownedSkins;selectedSkin;headStarts`)
-are migrated automatically, and old plaintext passwords are upgraded on the
-next successful login.
+Player data lives in `~/.marathon_runner/` as versioned JSON with automatic forward migration. Passwords are stored as salted PBKDF2 hashes; plaintext passwords from 1.0 saves are upgraded on the next successful login.
 
----
+## Architecture
 
-## Architecture & Class Inheritance
+State, logic and rendering are strictly separated:
 
-The game architecture strictly separates **State**, **Logic**, and **Rendering**.
+```text
+           ┌──────────── ycom-physics thread (fixed timestep) ────────────┐
+input ───▶ │ GameSession ─▶ GameWorld (entities) ─▶ Collision / Spawner / Missions │
+           └───────────────────────────┬──────────────────────────────────┘
+                                       │ immutable RenderFrame snapshots (tagged with sessionId)
+                                       ▼
+           ┌─────────── JavaFX Application Thread ───────────┐
+           │ RenderSystem ─▶ RendererRegistry ─▶ ObjectRenderers │  ──▶ Canvas
+           └─────────────────────────────────────────────────┘
+```
 
-- The physical world updates on a fixed-timestep background thread (`ycom-physics`).
-- The 3D graphics projection and rendering are parallelized and drawn on the `JavaFX Application Thread`.
-- Entities extend a common abstract `GameObject`.
-- Rendering uses the Visitor/Strategy pattern via `RendererRegistry` and `ObjectRenderer`.
+### Technical highlights
+
+- **Decoupled render pipeline**: the physics thread publishes immutable snapshot pairs that the render thread interpolates between, so drawing never touches mutable entity state
+- **Event bus**: systems talk through a typed `EventBus` (coin pickups, hits, score bonuses) instead of direct references, keeping them independently testable
+- **Fully decoupled missions**: `MissionService` only subscribes to events and draws 3 missions from 12+ templates per run; no gameplay system knows missions exist
+- **Chunk-based level generation**: the track is assembled from 30 hand-designed chunks, weighted and gated by difficulty and elapsed time — varied but fair
+- **Deterministic generation**: the seed fully determines chunks, pickups and events, enabling daily challenges, exact replays and a 100k-seed stress validator
+- **Session-tagged snapshots**: quick restarts never render a stale frame; catch-up burst limiting keeps the game responsive under load
+- **Observability**: both loops publish p50 / p95 / p99 frame times and over-budget counts to the debug overlay
+- **Design patterns**: entities extend an abstract `GameObject`; rendering uses the Strategy pattern (`RendererRegistry` + `ObjectRenderer`); screens form a state machine (login, menu, playing, game over, shop, settings)
+
+<details>
+<summary><b>Class diagram (Mermaid)</b></summary>
 
 ```mermaid
 classDiagram
-    %% Core Entities Hierarchy
-    class GameObject {
-        <<abstract>>
-        -long id
-        -double x, y, z
-        -double width, height, depth
-        +update(worldDt, context)
-        +isActive()
-    }
-    
-    class AnimatedObject {
-        <<abstract>>
-        -double animationTime
-        -double framesPerSecond
-        +currentFrame(frameCount)
-    }
-
-    class Player {
-        -PlayerState state
-        -int lane
-        -double targetX
-        +update(worldDt, context)
-        +revive()
-    }
-    
-    class Obstacle {
-        -AvoidMethod method
-    }
-    
-    class Collectible {
-        <<abstract>>
-        #onPickedUpBy(player, context)
-    }
-    
-    class Coin
-    class Magnet
-    class EnergyDrink
-    class RevivalCapsule
-    
+    class GameObject { <<abstract>> +update(worldDt, context) }
+    class AnimatedObject { <<abstract>> +currentFrame(frameCount) }
+    class Collectible { <<abstract>> #onPickedUpBy(player, context) }
     GameObject <|-- AnimatedObject
     GameObject <|-- Obstacle
     AnimatedObject <|-- Player
@@ -171,71 +122,18 @@ classDiagram
     Collectible <|-- EnergyDrink
     Collectible <|-- RevivalCapsule
 
-    %% World & Systems
-    class GameWorld {
-        -List~GameObject~ objects
-        -Player player
-        +update(worldDt, fixedDt, input)
-        +renderFrame() RenderFrame
-    }
-
-    class GameSession {
-        +update(dt, input)
-        +snapshot() PhysicsSnapshot
-    }
-    class CollisionSystem {
-        +update()
-    }
-    class RenderSystem {
-        +render(snapshot, particles)
-        -drawObjects()
-    }
-
-    %% Render Architecture (Strategy Pattern)
-    class ObjectRenderer {
-        <<interface>>
-        +render(gc, snapshot, projection, camera)
-    }
-    class ObstacleRenderer {
-        -drawTrainObstacleBody()
-        -drawRamp()
-    }
-    class RendererRegistry {
-        +getRenderer(ObjectKind)
-    }
-    
+    class ObjectRenderer { <<interface>> +render(gc, snapshot, projection, camera) }
     ObjectRenderer <|.. ObstacleRenderer
-    RenderSystem --> RendererRegistry : Queries
-    RendererRegistry --> ObjectRenderer : Returns mapped renderer
+    RenderSystem --> RendererRegistry
+    RendererRegistry --> ObjectRenderer
 
-    %% Game State Machine
-    class GameState {
-        <<interface>>
-        +update(dt)
-        +render()
-    }
-    class GameStateManager {
-        +setState(stateId, payload)
-    }
-    class LoginState
-    class MainMenuState
-    class PlayingState
-    class ShopState
-    class GameOverState
-
+    class GameState { <<interface>> +update(dt) +render() }
     GameState <|.. LoginState
     GameState <|.. MainMenuState
     GameState <|.. PlayingState
     GameState <|.. ShopState
     GameState <|.. GameOverState
-    GameStateManager --> GameState : Manages
-
-    %% Multi-threaded Application Loop
-    class GameLoop {
-        -ScheduledExecutorService physicsExecutor
-        -AnimationTimer renderTimer
-    }
-    
+    GameStateManager --> GameState
     GameLoop --> GameStateManager
     PlayingState --> GameSession
     GameSession --> GameWorld
@@ -243,15 +141,29 @@ classDiagram
     PlayingState --> RenderSystem
 ```
 
-### Key Technical Highlights
+</details>
 
-- **Decoupled Render Pipeline**: The physics thread publishes immutable `RenderFrame` snapshot pairs that the render thread interpolates between, so drawing never touches mutable entity state.
-- **Event-Driven Systems**: Gameplay systems communicate through a typed `EventBus` (coin pickups, hits, score bonuses) instead of direct references, keeping systems independently testable.
-- **Session Encapsulation**: One `GameSession` object wires the world, spawning, collisions, score and effects for a single run — states above it only start, snapshot, and settle runs.
-- **Secure Accounts**: Passwords are salted and hashed with PBKDF2; the store loads legacy files tolerantly and upgrades old plaintext records on login.
-- **Chunk-Based Level Generation**: The endless track is assembled from a weighted library of 30 hand-designed chunks (obstacle patterns, coin arcs, pickup drops, sweeping obstacles) gated by difficulty and elapsed time, so runs stay varied but fair.
-- **Mission System**: A `MissionService` subscribes to gameplay events on the EventBus and draws 3 missions from a 12+ template pool per run — no gameplay system knows missions exist, keeping the feature fully decoupled and unit-testable.
-- **Deterministic Generation**: A run's seed fully determines chunks, pickups and events, enabling daily challenges, exact replay re-simulation and a 100k-seed reachability stress validator.
-- **Session-Tagged Snapshots**: The physics→render handoff (`SnapshotChannel`) tags every snapshot with the run's sessionId, so quick restarts can never render a stale frame; catch-up burst limiting keeps the game responsive under sustained overload.
-- **Loop Observability**: Both loops publish p50/p95/p99 frame-time percentiles and over-budget counts to a toggleable debug overlay; `GameLog` records run seeds and rate-limited overrun warnings without per-frame spam.
-- **Unit-Tested Core**: The projection math, score/coin economy, effect lifecycle, revive rules, mission logic, difficulty curve, chunk validation, determinism, replay codec, settings persistence, password hashing and account migration are covered by a headless JUnit 5 suite (185 tests) with JaCoCo coverage reporting.
+## Project Structure
+
+```text
+Marathon/
+├── src/main/java/com/ycom/
+│   ├── account/    # Accounts, PBKDF2 hashing, skins, save migration
+│   ├── app/        # Entry point and multi-threaded GameLoop
+│   ├── core/       # Config, time, difficulty curve, daily seed, tutorial
+│   ├── entity/     # Player, coins, obstacles, power-ups
+│   ├── event/      # EventBus and event types
+│   ├── render/     # 3D projection, cameras, renderers, debug overlay
+│   ├── replay/     # Replay recording, playback and ghosts
+│   ├── resource/   # Texture and audio management
+│   ├── settings/   # Settings model and JSON persistence
+│   ├── state/      # Screen state machine
+│   ├── system/     # Session, render, collision, input, spawner, missions
+│   ├── theme/      # Track themes
+│   └── world/      # GameWorld entity container
+├── src/main/resources/assets/   # Audio and textures
+├── src/test/java/               # JUnit 5 tests
+├── docs/v2/                     # Architecture, implementation plan, progress log
+├── packaging/                   # jpackage installer scripts
+└── pom.xml
+```
