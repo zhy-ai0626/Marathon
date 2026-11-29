@@ -167,3 +167,7 @@ Marathon/
 ├── packaging/                   # jpackage 打包脚本
 └── pom.xml
 ```
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

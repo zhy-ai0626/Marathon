@@ -167,3 +167,7 @@ Marathon/
 ├── packaging/                   # jpackage installer scripts
 └── pom.xml
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

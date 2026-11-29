@@ -167,3 +167,7 @@ Marathon/
 ├── packaging/                   # jpackage 打包指令碼
 └── pom.xml
 ```
+
+## 授權條款
+
+MIT，見 [LICENSE](LICENSE)。
