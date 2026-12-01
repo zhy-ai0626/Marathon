@@ -111,6 +111,47 @@ done
 
 主测试跑满 100/100，生效换道 12.18 次、跳跃指令 7.87 次、滑铲指令 12.52 次，合计 32.57 次。滑铲高于 8.217 次的上限，因此本次未通过全部验收。旧种子复测也跑满 100/100，三类动作分别为 12.30、7.85 和 12.27 次。
 
+## 动作效率的最终一轮
+
+固定生效换道成本 `0.24` 和跳跃指令成本 `0.08`，保持边界动作屏蔽。三个滑铲成本候选使用同一训练随机种子 84、48 万步和相同的训练赛道。各自用 71000–71049 选检查点，锁定后统一跑 74000–74099 主测和 73000–73099 复测。两批测试赛道沿用上一轮。
+
+```bash
+for cost in 0.12 0.16 0.24; do
+  python3 ai/dqn.py --course MIXED_ACTIONS --steps 480000 --seed 84 --mask-edge-actions \
+    --lane-change-cost 0.24 --vertical-action-cost 0.08 --slide-action-cost "$cost" \
+    --validation-action-limits 21.49 9.06 8.22 --output "ai/artifacts/final-action-efficiency/slide-$cost"
+done
+```
+
+验收要求主测跑满 100/100，平均生效换道、跳跃指令和滑铲指令分别不超过 21.49、9.06 和 8.22 次，三类动作合计低于原 DQN。多个候选通过时优先复测也通过的模型，再比较两批的动作总数。若主测没有全部达标的模型，则从三个新检查点和上一轮模型中优先选两批都跑满的，再按三类动作相对上限的最大超幅和合计判断平衡性。
+
+**最终模型**为滑铲成本 `0.24` 的第 48 万步检查点，固定副本为 `ai/artifacts/final-action-efficiency/final/model.pt`。四份候选都跑满了两批测试赛道，均有动作超限。这份模型在两批中相对上限的最大超幅最小，为主测跳跃的 9.27%，因此定为最终模型。主测跳跃 9.90 次和滑铲 8.30 次分别超出上限 0.84 和 0.08 次。复测分别超出 0.24 和 0.07 次。
+
+各策略在两批都跑满 100/100。动作均值按生效换道、跳跃指令和滑铲指令排列。
+
+| 策略 | 主测 74000–74099 换道 / 跳跃 / 滑铲 | 主测合计 | 复测 73000–73099 换道 / 跳跃 / 滑铲 | 复测合计 |
+| --- | ---: | ---: | ---: | ---: |
+| 规则 | 6.29 / 7.42 / 7.38 | 21.09 | 6.52 / 7.38 / 7.41 | 21.31 |
+| 原 DQN | 22.38 / 14.07 / 18.41 | 54.86 | 21.49 / 14.36 / 18.48 | 54.33 |
+| 上一轮 DQN，换道成本 0.24、滑铲成本 0.08 | 12.18 / 7.87 / 12.52 | 32.57 | 12.30 / 7.85 / 12.27 | 32.42 |
+| 最终 DQN，换道和滑铲成本均为 0.24 | 15.50 / 9.90 / 8.30 | 33.70 | 15.70 / 9.30 / 8.29 | 33.29 |
+
+最终选择与模型校验值见 `ai/artifacts/final-action-efficiency/final/selection.json`。各候选的两批结果见 `candidate-summary.csv`，最终对比的逐局结果在各 `test-*` 目录。运行以下命令可复跑表格并查看主测同一种子的回放。
+
+```bash
+for first_seed in 74000 73000; do
+  python3 ai/runner.py --course MIXED_ACTIONS --seed-start "$first_seed" --episodes 100 \
+    --reference-model ai/artifacts/vertical-efficiency/reference/seed84/model.pt \
+    --current-model ai/artifacts/joint-action-efficiency/cost-0.24/model.pt \
+    --model ai/artifacts/final-action-efficiency/final/model.pt \
+    --output "ai/artifacts/final-action-efficiency/test-$first_seed"
+done
+python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-74000/74000-rule.replay.json
+python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-74000/74000-dqn_reference.replay.json
+python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-74000/74000-dqn_current.replay.json
+python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-74000/74000-dqn.replay.json
+```
+
 ## 训练接口
 
 `dqn.py` 与基线共用 `runner.py` 的 `Runner.reset(seed)` 和 `Runner.step(action)`。每个 `Runner` 拥有自己的 Java 进程，同一进程顺序运行不同回合。

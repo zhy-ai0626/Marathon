@@ -10,6 +10,21 @@ import dqn
 
 
 class DqnTest(unittest.TestCase):
+    def test_split_slide_reward_preserves_jump_and_effective_lane_costs(self):
+        reward = dqn.shaped_reward
+        cases = (
+            (dqn.JUMP, False, None, 0.92),
+            (dqn.SLIDE, False, None, 0.92),
+            (dqn.JUMP, False, 0.16, 0.92),
+            (dqn.SLIDE, False, 0.16, 0.84),
+            (dqn.SLIDE, False, 0.0, 1.0),
+            (dqn.LEFT, True, 0.16, 0.76),
+            (dqn.LEFT, False, 0.16, 1.0),
+        )
+        for action, changed_lane, slide_cost, expected in cases:
+            with self.subTest(action=action, changed_lane=changed_lane, slide_cost=slide_cost):
+                self.assertAlmostEqual(reward(1.0, changed_lane, action, 0.24, 0.08, slide_cost), expected)
+
     def test_joint_action_checkpoint_prioritizes_completions_then_action_limits(self):
         rank = dqn.joint_action_validation_rank
         limits = (21.49, 9.064, 8.217)

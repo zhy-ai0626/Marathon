@@ -188,8 +188,13 @@ def joint_action_validation_rank(timeouts, episodes, mean_distance, action_count
     )
 
 
+def shaped_reward(reward, changed_lane, action, lane_change_cost, vertical_action_cost, slide_action_cost=None):
+    vertical_cost = slide_action_cost if action == SLIDE and slide_action_cost is not None else vertical_action_cost
+    return reward - lane_change_cost * changed_lane - vertical_cost * (action in (JUMP, SLIDE))
+
+
 def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_change_cost=0.0,
-          mask_edge_actions=False, vertical_action_cost=0.0, validation_action_limits=None):
+          mask_edge_actions=False, vertical_action_cost=0.0, validation_action_limits=None, slide_action_cost=None):
     torch.set_num_threads(1)
     torch.manual_seed(seed)
     torch.use_deterministic_algorithms(True)
@@ -219,6 +224,8 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
     )
     if validation_action_limits is not None:
         fields += ("validation_action_limits",)
+    if slide_action_cost is not None:
+        fields += ("slide_action_cost",)
     with (
         Runner(command) as runner,
         Runner(command) as validator,
@@ -242,7 +249,7 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                 rank = joint_action_validation_rank(
                     timeouts, len(results), mean, (lane_changes, jump_actions, slide_actions), validation_action_limits,
                 )
-            elif vertical_action_cost > 0:
+            elif vertical_action_cost > 0 or (slide_action_cost is not None and slide_action_cost > 0):
                 rank = vertical_validation_rank(timeouts, len(results), mean, jump_actions, slide_actions)
             else:
                 rank = (mean, -lane_changes, -ignored_actions, timeouts) if rank_by_efficiency else (mean, timeouts)
@@ -268,6 +275,7 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                         "validation_mean_slide_actions": slide_actions,
                         **({"validation_action_limits": tuple(validation_action_limits)}
                            if validation_action_limits is not None else {}),
+                        **({"slide_action_cost": slide_action_cost} if slide_action_cost is not None else {}),
                     },
                     output / "model.pt",
                 )
@@ -293,6 +301,7 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                     "checkpoint": "best" if improved else "",
                     **({"validation_action_limits": " ".join(map(str, validation_action_limits))}
                        if validation_action_limits is not None else {}),
+                    **({"slide_action_cost": slide_action_cost} if slide_action_cost is not None else {}),
                 }
             )
             log.flush()
@@ -319,8 +328,8 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
             next_observation = result["observation"]
             next_state = encode_observation(next_observation, course)
             changed_lane = next_observation["lane"] != observation["lane"]
-            issued_vertical_action = action in (JUMP, SLIDE)
-            reward = result["reward"] - lane_change_cost * changed_lane - vertical_action_cost * issued_vertical_action
+            reward = shaped_reward(result["reward"], changed_lane, action,
+                                   lane_change_cost, vertical_action_cost, slide_action_cost)
             replay.add(state, action, reward, next_state, result["terminated"])
             if step >= WARMUP_STEPS and step % UPDATE_INTERVAL == 0:
                 recent_losses.append(optimize(online, target, optimizer, replay, mask_edge_actions))
@@ -349,6 +358,8 @@ def main():
                         help="Reward deducted for each lane change that occurred.")
     parser.add_argument("--vertical-action-cost", type=float, default=0.0,
                         help="Reward deducted for each jump or slide command in MIXED_ACTIONS.")
+    parser.add_argument("--slide-action-cost", type=float,
+                        help="Override the cost of each issued slide command in MIXED_ACTIONS.")
     parser.add_argument("--mask-edge-actions", action="store_true",
                         help="Exclude outward moves at the edges during training and inference.")
     parser.add_argument("--validation-action-limits", nargs=3, type=float, metavar=("LANE", "JUMP", "SLIDE"),
@@ -364,6 +375,11 @@ def main():
         parser.error("--vertical-action-cost must be finite and nonnegative")
     if args.vertical_action_cost > 0 and args.course != "MIXED_ACTIONS":
         parser.error("--vertical-action-cost requires --course MIXED_ACTIONS")
+    if args.slide_action_cost is not None:
+        if not isfinite(args.slide_action_cost) or args.slide_action_cost < 0:
+            parser.error("--slide-action-cost must be finite and nonnegative")
+        if args.course != "MIXED_ACTIONS":
+            parser.error("--slide-action-cost requires --course MIXED_ACTIONS")
     if args.validation_action_limits is not None:
         if args.course != "MIXED_ACTIONS":
             parser.error("--validation-action-limits requires --course MIXED_ACTIONS")
@@ -378,9 +394,12 @@ def main():
         default_dir += "-efficient"
     if args.vertical_action_cost > 0:
         default_dir += f"-vertical-{args.vertical_action_cost}"
+    if args.slide_action_cost is not None:
+        default_dir += f"-slide-{args.slide_action_cost}"
     output = args.output if args.output is not None else ROOT / "target" / default_dir
     train(args.steps, args.seed, output, args.validation_interval, args.course,
-          args.lane_change_cost, args.mask_edge_actions, args.vertical_action_cost, args.validation_action_limits)
+          args.lane_change_cost, args.mask_edge_actions, args.vertical_action_cost, args.validation_action_limits,
+          args.slide_action_cost)
 
 
 if __name__ == "__main__":
