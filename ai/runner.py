@@ -125,7 +125,8 @@ def mixed_rule_action(observation):
     return rule_action(observation)
 
 
-def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False):
+def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=None,
+                five_actions=False, decision_trace=None):
     reset_options = {}
     if duration_seconds is not None:
         reset_options["duration_seconds"] = duration_seconds
@@ -138,7 +139,16 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=
         observation = result["observation"]
         lane = observation["lane"]
         action = policy(observation)
-        result = runner.step(action)
+        next_result = runner.step(action)
+        if decision_trace is not None:
+            decision_trace({
+                "tick": result["physicsTicks"],
+                "observation": observation,
+                "action": action,
+                "next_tick": next_result["physicsTicks"],
+                "next_observation": next_result["observation"],
+            })
+        result = next_result
         jump_actions += action == JUMP
         slide_actions += action == SLIDE
         changed_lanes = result["observation"]["lane"] != lane
