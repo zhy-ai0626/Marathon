@@ -150,7 +150,7 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS"):
 
 
 def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLOCKS",
-              reference_policy=None, current_policy=None, replay_seed=None):
+              reference_policy=None, current_policy=None, replay_seed=None, skip_random=False):
     output.mkdir(parents=True, exist_ok=True)
     replay_seed = seed_start if replay_seed is None else replay_seed
     mixed_actions = course == "MIXED_ACTIONS"
@@ -162,7 +162,8 @@ def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLO
         fixed_policies["dqn_current"] = current_policy
     if dqn_policy is not None:
         fixed_policies["dqn"] = dqn_policy
-    results = {name: [] for name in ("random", *fixed_policies)}
+    policy_names = fixed_policies if skip_random else ("random", *fixed_policies)
+    results = {name: [] for name in policy_names}
     columns = ("seed", "policy", "distance_m", "physics_ticks", "outcome",
                "lane_changes", "ignored_edge_actions", "course", "jump_actions", "slide_actions",
                *VERTICAL_EXECUTION_FIELDS, "total_actions")
@@ -170,8 +171,10 @@ def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLO
         writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
         for seed in range(seed_start, seed_start + episodes):
-            rng = random.Random(seed ^ 0x52A8)
-            policies = {"random": lambda _: rng.randrange(random_action_count), **fixed_policies}
+            policies = fixed_policies
+            if not skip_random:
+                rng = random.Random(seed ^ 0x52A8)
+                policies = {"random": lambda _: rng.randrange(random_action_count), **fixed_policies}
             for name, policy in policies.items():
                 result = run_episode(runner, seed, policy, course=course)
                 row = {
@@ -239,6 +242,7 @@ def main():
                         help="Include a reference checkpoint as the dqn_reference policy.")
     parser.add_argument("--current-model", type=Path, metavar="CHECKPOINT",
                         help="Include the previous optimized checkpoint as the dqn_current policy.")
+    parser.add_argument("--skip-random", action="store_true", help="Omit the random policy from the comparison.")
     parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--seed-start", type=int,
                         help="Override the first seed (72000 for MIXED_ACTIONS, 52000 for LANE_WEAVE,"
@@ -291,7 +295,8 @@ def main():
     else:
         default_output = ROOT / "target" / "runner-ai"
     benchmark(args.episodes, seed_start, args.output or default_output, dqn_policy, course=args.course,
-              reference_policy=reference_policy, current_policy=current_policy, replay_seed=args.replay_seed)
+              reference_policy=reference_policy, current_policy=current_policy, replay_seed=args.replay_seed,
+              skip_random=args.skip_random)
 
 
 if __name__ == "__main__":

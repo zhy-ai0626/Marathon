@@ -67,7 +67,7 @@ for cost in 0.03 0.08 0.16; do
 done
 ```
 
-本次验证选中成本 `0.08` 的第 44 万步模型，三组候选的结果写入 `ai/artifacts/vertical-efficiency/validation-selection.csv`。在项目根目录复跑独立评估或查看配对录像。
+本次验证选中成本 `0.08` 的第 44 万步模型，三组候选的结果写入 `ai/artifacts/vertical-efficiency/validation-selection.csv`。在项目根目录可复跑当轮对照或查看配对录像。
 
 ```bash
 python3 ai/runner.py --course MIXED_ACTIONS --seed-start 73000 --episodes 100 \
@@ -81,7 +81,7 @@ python3 ai/runner.py --view ai/artifacts/vertical-efficiency/evaluation/73000-dq
 评估 CSV 同时记录发出的指令、实际起跳、滑铲开始、滑铲续时，以及未被物理系统消费的指令。未消费数也包括回合结束时还留在缓冲里的指令。滑铲续时会真实重置滑铲计时器。
 混合赛道回放的窗口标题显示累计指令和实际动作次数。
 
-100 条独立赛道上，两版 DQN 都跑满 30 秒。每局跳跃指令从 14.36 降到 8.24，滑铲指令从 18.48 降到 7.47。滑铲续时从 6.10 降到 0，生效换道从 21.49 增到 71.73。逐局与汇总结果保存在 `ai/artifacts/vertical-efficiency/evaluation/`。
+当轮的 100 条赛道上，两版 DQN 都跑满 30 秒。每局跳跃指令从 14.36 降到 8.24，滑铲指令从 18.48 降到 7.47。滑铲续时从 6.10 降到 0，生效换道从 21.49 增到 71.73。逐局与汇总结果保存在 `ai/artifacts/vertical-efficiency/evaluation/`。种子 73000–73099 后来参与过模型选型，不作为独立检验。
 
 ## 三类动作的联合成本
 
@@ -95,7 +95,7 @@ for cost in 0.06 0.12 0.24; do
 done
 ```
 
-验证集选定模型后，用 74000–74099 做主测试，并在上一轮的 73000–73099 做对照复测。四个固定比较对象为规则、原 DQN、纵向优化 DQN 和新 DQN。评估器用 `--reference-model`、`--current-model` 和 `--model` 分别加载三份模型。
+验证集选定模型后，当轮用 74000–74099 测试，并在上一轮的 73000–73099 做对照复测。四个固定比较对象为规则、原 DQN、纵向优化 DQN 和新 DQN。评估器用 `--reference-model`、`--current-model` 和 `--model` 分别加载三份模型。两批种子后来参与过模型选型，不作为独立检验。
 
 三个候选各有跑满验证集的检查点，全部动作达标的检查点为零。跨系数优先选择满足动作上限项数最多的跑满模型，因而锁定 `0.24` 的第 48 万步模型。该模型的验证均值为每局生效换道 11.98 次、跳跃 7.78 次、滑铲 12.40 次。选型结果在 `ai/artifacts/joint-action-efficiency/validation-selection.csv`。
 
@@ -109,11 +109,11 @@ for first_seed in 74000 73000; do
 done
 ```
 
-主测试跑满 100/100，生效换道 12.18 次、跳跃指令 7.87 次、滑铲指令 12.52 次，合计 32.57 次。滑铲高于 8.217 次的上限，因此本次未通过全部验收。旧种子复测也跑满 100/100，三类动作分别为 12.30、7.85 和 12.27 次。
+当轮 74000–74099 跑满 100/100，生效换道 12.18 次、跳跃指令 7.87 次、滑铲指令 12.52 次，合计 32.57 次。滑铲高于 8.217 次的上限，因此未通过当轮全部验收。73000–73099 也跑满 100/100，三类动作分别为 12.30、7.85 和 12.27 次。
 
 ## 动作效率的最终一轮
 
-固定生效换道成本 `0.24` 和跳跃指令成本 `0.08`，保持边界动作屏蔽。三个滑铲成本候选使用同一训练随机种子 84、48 万步和相同的训练赛道。各自用 71000–71049 选检查点，锁定后统一跑 74000–74099 主测和 73000–73099 复测。两批测试赛道沿用上一轮。
+固定生效换道成本 `0.24` 和跳跃指令成本 `0.08`，保持边界动作屏蔽。三个滑铲成本候选使用同一训练随机种子 84、48 万步和相同的训练赛道。以下是当时的训练命令。本次修正评估流程复用已锁定的检查点。
 
 ```bash
 for cost in 0.12 0.16 0.24; do
@@ -123,33 +123,37 @@ for cost in 0.12 0.16 0.24; do
 done
 ```
 
-验收要求主测跑满 100/100，平均生效换道、跳跃指令和滑铲指令分别不超过 21.49、9.06 和 8.22 次，三类动作合计低于原 DQN。多个候选通过时优先复测也通过的模型，再比较两批的动作总数。若主测没有全部达标的模型，则从三个新检查点和上一轮模型中优先选两批都跑满的，再按三类动作相对上限的最大超幅和合计判断平衡性。
+**73000–73099 和 74000–74099 参与过选型，不作为独立检验。** 两批原始结果保留在 `ai/artifacts/final-action-efficiency/test-73000/` 和 `test-74000/`，历史候选表保留在 `candidate-summary.csv`。
 
-**最终模型**为滑铲成本 `0.24` 的第 48 万步检查点，固定副本为 `ai/artifacts/final-action-efficiency/final/model.pt`。四份候选都跑满了两批测试赛道，均有动作超限。这份模型在两批中相对上限的最大超幅最小，为主测跳跃的 9.27%，因此定为最终模型。主测跳跃 9.90 次和滑铲 8.30 次分别超出上限 0.84 和 0.08 次。复测分别超出 0.24 和 0.07 次。
+### 验证集选型
 
-各策略在两批都跑满 100/100。动作均值按生效换道、跳跃指令和滑铲指令排列。
+用 `python3 ai/select_final.py` 在 71000–71049 上评估四份锁定检查点，原 DQN 在同一验证集上的动作合计 54.40 次作为对照。优先选择跑满 50/50、同时满足三个动作上限 21.49、9.06、8.22 且总动作数低于对照的模型。全项达标的候选按动作总数排序。若均未达标，依次比较跑满数、相对上限的最大超幅和动作总数。所有排名指标都来自验证集。
 
-| 策略 | 主测 74000–74099 换道 / 跳跃 / 滑铲 | 主测合计 | 复测 73000–73099 换道 / 跳跃 / 滑铲 | 复测合计 |
-| --- | ---: | ---: | ---: | ---: |
-| 规则 | 6.29 / 7.42 / 7.38 | 21.09 | 6.52 / 7.38 / 7.41 | 21.31 |
-| 原 DQN | 22.38 / 14.07 / 18.41 | 54.86 | 21.49 / 14.36 / 18.48 | 54.33 |
-| 上一轮 DQN，换道成本 0.24、滑铲成本 0.08 | 12.18 / 7.87 / 12.52 | 32.57 | 12.30 / 7.85 / 12.27 | 32.42 |
-| 最终 DQN，换道和滑铲成本均为 0.24 | 15.50 / 9.90 / 8.30 | 33.70 | 15.70 / 9.30 / 8.29 | 33.29 |
+| 候选 | 检查点 | 跑满 | 生效换道 | 跳跃指令 | 滑铲指令 | 合计 | 最大超幅 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 上一轮，滑铲成本 0.08 | 480000 | 50/50 | 11.98 | 7.78 | 12.40 | 32.16 | 50.85% |
+| 滑铲成本 0.12 | 470000 | 50/50 | 8.80 | 10.62 | 9.24 | 28.66 | 17.22% |
+| 滑铲成本 0.16 | 230000 | 50/50 | 15.08 | 8.68 | 10.42 | 34.18 | 26.76% |
+| **滑铲成本 0.24** | **480000** | **50/50** | **16.42** | **10.22** | **8.44** | **35.08** | **12.80%** |
 
-最终选择与模型校验值见 `ai/artifacts/final-action-efficiency/final/selection.json`。各候选的两批结果见 `candidate-summary.csv`，最终对比的逐局结果在各 `test-*` 目录。运行以下命令可复跑表格并查看主测同一种子的回放。
+四个候选都还有动作超限。滑铲成本 `0.24` 的第 48 万步检查点最大超幅最小，定为最终模型，权重与修正前一致。`ai/artifacts/final-action-efficiency/final/selection.json` 保存验证指标和模型校验值，逐局验证结果见 `validation-results.csv`。
+
+### 独立主测试
+
+模型选定后，仅在新种子 75000–75099 上执行一次三策略评估。
+
+| 策略 | 跑满 30 秒 | 生效换道 | 跳跃指令 | 滑铲指令 | 合计 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 规则 | 100/100 | 6.50 | 7.49 | 7.41 | 21.40 |
+| 原 DQN | 100/100 | 21.99 | 14.77 | 19.11 | 55.87 |
+| **最终 DQN** | **100/100** | **15.71** | **9.95** | **8.23** | **33.89** |
+
+最终模型满足跑满率、换道和总动作数要求。跳跃和滑铲均值分别超出上限 0.89 和 0.01 次。逐局与汇总结果保存在 `ai/artifacts/final-action-efficiency/test-75000/`。
 
 ```bash
-for first_seed in 74000 73000; do
-  python3 ai/runner.py --course MIXED_ACTIONS --seed-start "$first_seed" --episodes 100 \
-    --reference-model ai/artifacts/vertical-efficiency/reference/seed84/model.pt \
-    --current-model ai/artifacts/joint-action-efficiency/cost-0.24/model.pt \
-    --model ai/artifacts/final-action-efficiency/final/model.pt \
-    --output "ai/artifacts/final-action-efficiency/test-$first_seed"
-done
-python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-74000/74000-rule.replay.json
-python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-74000/74000-dqn_reference.replay.json
-python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-74000/74000-dqn_current.replay.json
-python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-74000/74000-dqn.replay.json
+python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-75000/75000-rule.replay.json
+python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-75000/75000-dqn_reference.replay.json
+python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-75000/75000-dqn.replay.json
 ```
 
 ## 训练接口
