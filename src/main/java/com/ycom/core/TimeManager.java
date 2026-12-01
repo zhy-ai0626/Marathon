@@ -5,6 +5,7 @@ public class TimeManager {
     private static double boostWorldRate = 0.0;
     private static double audioRate = Config.BASE_TIME_SCALE;
     private static double elapsedTime = 0.0;
+    private static int startSpeedSeconds;
     private static Config.Difficulty difficulty = Config.DEFAULT_DIFFICULTY;
 
     public static void init() {
@@ -14,7 +15,7 @@ public class TimeManager {
     public static void update(double dt) {
         elapsedTime += dt;
 
-        difficultyTimeScale = DifficultyCurve.timeScale(difficulty, elapsedTime);
+        difficultyTimeScale = DifficultyCurve.timeScale(difficulty, elapsedTime + startSpeedSeconds);
 
         if (!isBoostActive()) {
             audioRate = difficultyTimeScale;
@@ -71,8 +72,14 @@ public class TimeManager {
     }
 
     public static void reset(Config.Difficulty selectedDifficulty) {
+        reset(selectedDifficulty, 0);
+    }
+
+    /** Starts further along the speed curve while the simulation clock starts at zero. */
+    public static void reset(Config.Difficulty selectedDifficulty, int speedOffsetSeconds) {
         difficulty = selectedDifficulty == null ? Config.DEFAULT_DIFFICULTY : selectedDifficulty;
-        difficultyTimeScale = difficulty.initialTimeScale;
+        startSpeedSeconds = speedOffsetSeconds;
+        difficultyTimeScale = DifficultyCurve.timeScale(difficulty, startSpeedSeconds);
         boostWorldRate = 0.0;
         audioRate = difficultyTimeScale;
         elapsedTime = 0.0;

@@ -21,6 +21,7 @@ import java.util.List;
 public final class TrainingRun {
     public static final int TICKS_PER_ACTION = 6;
     public static final double OBSERVATION_RANGE_METERS = 60.0;
+    static final int MAX_START_SPEED_SECONDS = 60;
 
     public enum Action {
         KEEP(null), LEFT(GameAction.MOVE_LEFT), RIGHT(GameAction.MOVE_RIGHT),
@@ -89,12 +90,19 @@ public final class TrainingRun {
     }
 
     public TrainingRun(TrainingCourse course, long seed, int tickLimit, boolean fiveActions) {
+        this(course, seed, tickLimit, fiveActions, 0);
+    }
+
+    TrainingRun(TrainingCourse course, long seed, int tickLimit, boolean fiveActions, int startSpeedSeconds) {
         this.tickLimit = tickLimit;
         this.fiveActions = fiveActions || course == TrainingCourse.MIXED_ACTIONS;
         obstacles = course.obstacles(seed, tickLimit);
-        session = GameSession.forObstacleCourse(TrainingCourse.DIFFICULTY, seed, obstacles, false, () -> died = true);
-        recorder = new ReplayRecorder(seed, course.replayMode(), TrainingCourse.DIFFICULTY.name(),
-                TrackTheme.CLASSIC_UKIYO_E.name(), PlayerSkin.CLASSIC.id(), null, null, false, 0, 0);
+        session = GameSession.forObstacleCourse(TrainingCourse.DIFFICULTY, seed, obstacles, false,
+                () -> died = true, startSpeedSeconds);
+        // The standard replay header always uses the normal starting speed.
+        recorder = startSpeedSeconds == 0 ? new ReplayRecorder(seed, course.replayMode(),
+                TrainingCourse.DIFFICULTY.name(), TrackTheme.CLASSIC_UKIYO_E.name(), PlayerSkin.CLASSIC.id(),
+                null, null, false, 0, 0) : null;
     }
 
     public Result initialState() {
@@ -111,7 +119,9 @@ public final class TrainingRun {
         double startZ = session.player().getZ();
         for (int i = 0; i < TICKS_PER_ACTION && !finished(); i++) {
             input.tick(i == 0 ? action : Action.KEEP);
-            recorder.sample(input, session.ticks());
+            if (recorder != null) {
+                recorder.sample(input, session.ticks());
+            }
             session.update(Config.FIXED_TIMESTEP_SECONDS, input);
         }
         double reward = (session.player().getZ() - startZ) / 10.0;
@@ -119,6 +129,9 @@ public final class TrainingRun {
     }
 
     public Replay replay() {
+        if (recorder == null) {
+            throw new IllegalStateException("Episodes with startSpeedSeconds cannot export a standard replay.");
+        }
         if (!finished()) {
             throw new IllegalStateException("Finish the episode before exporting a replay.");
         }

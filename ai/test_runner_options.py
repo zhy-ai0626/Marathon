@@ -19,6 +19,14 @@ class RunnerOptionsTest(unittest.TestCase):
             "reset", seed="18", course="LANE_WEAVE", durationSeconds=120, fiveActions=True
         )
 
+    def test_reset_sends_training_speed_offset(self):
+        runner = Runner.__new__(Runner)
+        runner._request = Mock()
+        runner.reset(19, "MIXED_ACTIONS", five_actions=True, start_speed_seconds=45)
+        runner._request.assert_called_once_with(
+            "reset", seed="19", course="MIXED_ACTIONS", fiveActions=True, startSpeedSeconds=45
+        )
+
     def test_action_rate_uses_total_survived_time(self):
         metrics = dict.fromkeys(VERTICAL_EXECUTION_FIELDS, 0) | {
             "lane_changes": 0, "ignored_edge_actions": 0, "jump_actions": 0, "slide_actions": 0,

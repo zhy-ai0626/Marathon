@@ -74,24 +74,30 @@ public class GameSession {
      */
     public GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules, boolean headStart, Runnable onPlayerDied, boolean isolatedMissionHistory) {
         this(difficulty, mode, seed, startingCoins, startingCapsules, headStart, onPlayerDied,
-                isolatedMissionHistory, null, true);
+                isolatedMissionHistory, null, true, 0);
     }
 
     /** Runs a pre-generated obstacle course listed in ascending Z order. */
     public static GameSession forObstacleCourse(Config.Difficulty difficulty, long seed, List<EntitySpec> obstacles,
                                                 boolean renderSnapshots, Runnable onPlayerDied) {
+        return forObstacleCourse(difficulty, seed, obstacles, renderSnapshots, onPlayerDied, 0);
+    }
+
+    /** Runs a pre-generated course starting at an offset on the normal speed curve. */
+    public static GameSession forObstacleCourse(Config.Difficulty difficulty, long seed, List<EntitySpec> obstacles,
+                                                boolean renderSnapshots, Runnable onPlayerDied, int startSpeedSeconds) {
         return new GameSession(difficulty, GameMode.ENDLESS, seed, 0, 0, false, onPlayerDied,
-                true, List.copyOf(obstacles), renderSnapshots);
+                true, List.copyOf(obstacles), renderSnapshots, startSpeedSeconds);
     }
 
     private GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules,
                         boolean headStart, Runnable onPlayerDied, boolean isolatedMissionHistory,
-                        List<EntitySpec> fixedObstacles, boolean renderSnapshots) {
+                        List<EntitySpec> fixedObstacles, boolean renderSnapshots, int startSpeedSeconds) {
         this.mode = mode == null ? GameMode.TARGET_RUN : mode;
         this.seed = seed;
         this.onPlayerDied = onPlayerDied;
         RunRng rng = new RunRng(seed);
-        TimeManager.reset(difficulty);
+        TimeManager.reset(difficulty, startSpeedSeconds);
         eventBus = new EventBus();
         world = new GameWorld(renderSnapshots);
         world.setRandom(rng.stream("gameplay"));

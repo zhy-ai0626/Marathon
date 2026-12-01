@@ -1,6 +1,7 @@
 package com.ycom.training;
 
 import com.ycom.core.Config;
+import com.ycom.core.TimeManager;
 import com.ycom.entity.Player;
 import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayCodec;
@@ -192,6 +193,44 @@ class TrainingMixedActionsTest {
     }
 
     @Test
+    void fasterTrainingStartOffsetsOnlyTheSpeedCurve() throws IOException {
+        var replies = wireReplies("""
+                {"command":"reset","seed":"61000","course":"MIXED_ACTIONS","startSpeedSeconds":30}
+                {"command":"step","action":0}
+                {"command":"reset","seed":"61000","course":"MIXED_ACTIONS","startSpeedSeconds":60}
+                {"command":"step","action":0}
+                {"command":"replay"}
+                {"command":"reset","seed":"61000","course":"MIXED_ACTIONS"}
+                """);
+        assertEquals(27.5, speed(replies.get(0)), 1e-9);
+        assertEquals(0, Json.getInt(replies.get(0), "physicsTicks", -1));
+        assertEquals(27.525, speed(replies.get(1)), 1e-9);
+        assertEquals(6, Json.getInt(replies.get(1), "physicsTicks", -1));
+        assertEquals(35.0, speed(replies.get(2)), 1e-9);
+        assertEquals(35.0, speed(replies.get(3)), 1e-9);
+        assertEquals(3.5, Json.getDouble(replies.get(3), "distanceMeters", -1), 1e-9);
+        assertTrue(Json.getString(replies.get(4), "error", "").contains("startSpeedSeconds"));
+        assertEquals(20.0, speed(replies.getLast()), 1e-9);
+        assertEquals(0.0, TimeManager.getElapsedTime());
+        assertEquals(Json.getList(Json.getObject(replies.getLast(), "observation"), "obstacleDistances"),
+                Json.getList(Json.getObject(replies.getFirst(), "observation"), "obstacleDistances"));
+    }
+
+    @Test
+    void wireValidatesTheTrainingSpeedOffset() throws IOException {
+        var replies = wireReplies("""
+                {"command":"reset","seed":"61000","startSpeedSeconds":-1}
+                {"command":"reset","seed":"61000","startSpeedSeconds":61}
+                {"command":"reset","seed":"61000","startSpeedSeconds":15.5}
+                {"command":"reset","seed":"61000","startSpeedSeconds":"30"}
+                {"command":"reset","seed":"61000","startSpeedSeconds":null}
+                {"command":"reset","seed":"61000","startSpeedSeconds":0}
+                """);
+        assertTrue(replies.subList(0, 5).stream().allMatch(reply -> reply.containsKey("error")));
+        assertEquals(20.0, speed(replies.getLast()), 1e-9);
+    }
+
+    @Test
     void transferModeAddsFiveActionObservationsWithoutChangingLaneCourses() throws IOException {
         for (TrainingCourse course : List.of(TrainingCourse.LANE_BLOCKS, TrainingCourse.LANE_WEAVE)) {
             assertEquals(1800, course.tickLimit());
@@ -282,6 +321,10 @@ class TrainingMixedActionsTest {
         var output = new StringWriter();
         TrainingServer.serve(new BufferedReader(new StringReader(commands)), new PrintWriter(output));
         return output.toString().lines().map(Json::parseObject).toList();
+    }
+
+    private static double speed(Map<String, Object> reply) {
+        return Json.getDouble(Json.getObject(reply, "observation"), "speed", -1);
     }
 
     private static TrainingRun.Result complete(TrainingRun run, List<Gate> gates) {

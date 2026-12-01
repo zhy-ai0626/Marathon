@@ -75,12 +75,15 @@ class Runner:
             raise ValueError(response["error"])
         return response
 
-    def reset(self, seed, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False):
+    def reset(self, seed, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False,
+              start_speed_seconds=None):
         fields = {"seed": str(seed), "course": course}
         if duration_seconds is not None:
             fields["durationSeconds"] = duration_seconds
         if five_actions:
             fields["fiveActions"] = True
+        if start_speed_seconds is not None:
+            fields["startSpeedSeconds"] = start_speed_seconds
         return self._request("reset", **fields)
 
     def step(self, action):

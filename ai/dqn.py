@@ -194,7 +194,8 @@ def shaped_reward(reward, changed_lane, action, lane_change_cost, vertical_actio
 
 
 def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_change_cost=0.0,
-          mask_edge_actions=False, vertical_action_cost=0.0, validation_action_limits=None, slide_action_cost=None):
+          mask_edge_actions=False, vertical_action_cost=0.0, validation_action_limits=None, slide_action_cost=None,
+          *, initial_checkpoint=None, training_reset=None, checkpoint_validator=None, first_validation_step=0):
     torch.set_num_threads(1)
     torch.manual_seed(seed)
     torch.use_deterministic_algorithms(True)
@@ -204,6 +205,12 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
     input_size, _, action_count = network_shape(course)
     rank_by_efficiency = course != "LANE_BLOCKS" or lane_change_cost > 0 or mask_edge_actions
     online = make_network(course)
+    if initial_checkpoint is not None:
+        checkpoint = torch.load(initial_checkpoint, map_location="cpu", weights_only=True)
+        if (checkpoint.get("format_version") != CHECKPOINT_VERSION or checkpoint.get("course") != course
+                or checkpoint.get("network_shape") != network_shape(course)):
+            raise ValueError(f"Training checkpoint does not match the {course} network.")
+        online.load_state_dict(checkpoint["model_state"])
     target = make_network(course)
     target.load_state_dict(online.state_dict())
     target.eval()
@@ -226,6 +233,12 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
         fields += ("validation_action_limits",)
     if slide_action_cost is not None:
         fields += ("slide_action_cost",)
+
+    def reset(runner):
+        if training_reset is not None:
+            return training_reset(runner)
+        return runner.reset(course_rng.choice(train_seeds), course=course)["observation"]
+
     with (
         Runner(command) as runner,
         Runner(command) as validator,
@@ -237,7 +250,10 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
 
         def validate(step, epsilon):
             nonlocal best
-            results = [run_episode(validator, course_seed, policy, course=course) for course_seed in validation_seeds]
+            if checkpoint_validator is None:
+                results = [run_episode(validator, course_seed, policy, course=course) for course_seed in validation_seeds]
+            else:
+                results, rank = checkpoint_validator(validator, policy, step)
             distances = [result["distanceMeters"] for result in results]
             mean = statistics.mean(distances)
             timeouts = sum(result["truncated"] for result in results)
@@ -245,14 +261,16 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
             ignored_actions = statistics.mean(result["ignored_edge_actions"] for result in results)
             jump_actions = statistics.mean(result.get("jump_actions", 0) for result in results)
             slide_actions = statistics.mean(result.get("slide_actions", 0) for result in results)
-            if validation_action_limits is not None:
-                rank = joint_action_validation_rank(
-                    timeouts, len(results), mean, (lane_changes, jump_actions, slide_actions), validation_action_limits,
-                )
-            elif vertical_action_cost > 0 or (slide_action_cost is not None and slide_action_cost > 0):
-                rank = vertical_validation_rank(timeouts, len(results), mean, jump_actions, slide_actions)
-            else:
-                rank = (mean, -lane_changes, -ignored_actions, timeouts) if rank_by_efficiency else (mean, timeouts)
+            if checkpoint_validator is None:
+                if validation_action_limits is not None:
+                    rank = joint_action_validation_rank(
+                        timeouts, len(results), mean, (lane_changes, jump_actions, slide_actions),
+                        validation_action_limits,
+                    )
+                elif vertical_action_cost > 0 or (slide_action_cost is not None and slide_action_cost > 0):
+                    rank = vertical_validation_rank(timeouts, len(results), mean, jump_actions, slide_actions)
+                else:
+                    rank = (mean, -lane_changes, -ignored_actions, timeouts) if rank_by_efficiency else (mean, timeouts)
             improved = best is None or rank > best
             if improved:
                 best = rank
@@ -313,8 +331,9 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                 flush=True,
             )
 
-        validate(0, 1.0)
-        observation = runner.reset(course_rng.choice(train_seeds), course=course)["observation"]
+        if first_validation_step == 0:
+            validate(0, 1.0)
+        observation = reset(runner)
         state = encode_observation(observation, course)
         decay_steps = max(1, int(steps * 0.70))
         for step in range(1, steps + 1):
@@ -338,11 +357,11 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
             if result["terminated"] or result["truncated"]:
                 episodes += 1
                 recent_distances.append(result["distanceMeters"])
-                observation = runner.reset(course_rng.choice(train_seeds), course=course)["observation"]
+                observation = reset(runner)
                 state = encode_observation(observation, course)
             else:
                 observation, state = next_observation, next_state
-            if step % validation_interval == 0 or step == steps:
+            if (step >= first_validation_step and step % validation_interval == 0) or step == steps:
                 validate(step, epsilon)
     print(f"Best validation checkpoint: {(output / 'model.pt').resolve()}", flush=True)
 

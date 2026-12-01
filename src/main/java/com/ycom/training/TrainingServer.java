@@ -59,20 +59,21 @@ public final class TrainingServer {
         if (!(fiveActions instanceof Boolean enableFiveActions)) {
             throw new IllegalArgumentException("fiveActions must be a boolean.");
         }
-        run = new TrainingRun(course, Long.parseLong(seed), tickLimit(request, course), enableFiveActions);
+        int startSpeedSeconds = wholeSeconds(request.getOrDefault("startSpeedSeconds", 0), "startSpeedSeconds",
+                0, TrainingRun.MAX_START_SPEED_SECONDS);
+        int tickLimit = request.containsKey("durationSeconds")
+                ? wholeSeconds(request.get("durationSeconds"), "durationSeconds", 1, MAX_DURATION_SECONDS) * TICKS_PER_SECOND
+                : course.tickLimit();
+        run = new TrainingRun(course, Long.parseLong(seed), tickLimit, enableFiveActions, startSpeedSeconds);
         return encode(run.initialState());
     }
 
-    private static int tickLimit(Map<String, Object> request, TrainingCourse course) {
-        if (!request.containsKey("durationSeconds")) {
-            return course.tickLimit();
+    private static int wholeSeconds(Object value, String field, int min, int max) {
+        if (!(value instanceof Number seconds) || seconds.doubleValue() != seconds.intValue()
+                || seconds.intValue() < min || seconds.intValue() > max) {
+            throw new IllegalArgumentException(field + " must be an integer from " + min + " through " + max + ".");
         }
-        if (!(request.get("durationSeconds") instanceof Number seconds) || seconds.doubleValue() != seconds.intValue()
-                || seconds.intValue() < 1 || seconds.intValue() > MAX_DURATION_SECONDS) {
-            throw new IllegalArgumentException("durationSeconds must be an integer from 1 through "
-                    + MAX_DURATION_SECONDS + ".");
-        }
-        return seconds.intValue() * TICKS_PER_SECOND;
+        return seconds.intValue();
     }
 
     private TrainingRun activeRun() {
