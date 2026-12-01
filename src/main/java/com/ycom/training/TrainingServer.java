@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Line-delimited JSON bridge for a Python environment. One command produces one reply. */
@@ -76,16 +77,26 @@ public final class TrainingServer {
 
     private static Map<String, Object> encode(TrainingRun.Result result) {
         TrainingRun.Observation obs = result.observation();
-        Map<String, Object> observation = obs.obstacleTypes().isEmpty()
-                ? Map.of("x", obs.x(), "lane", obs.lane(), "speed", obs.speed(), "obstacleDistances", obs.obstacleDistances())
-                : Map.of("x", obs.x(), "lane", obs.lane(), "speed", obs.speed(), "obstacleDistances", obs.obstacleDistances(),
-                        "y", obs.y(), "sliding", obs.sliding(), "obstacleTypes", obs.obstacleTypes());
-        return Map.of(
-                "observation", observation,
-                "reward", result.reward(),
-                "terminated", result.terminated(),
-                "truncated", result.truncated(),
-                "physicsTicks", result.physicsTicks(),
-                "distanceMeters", result.distanceMeters());
+        Map<String, Object> observation = new LinkedHashMap<>();
+        observation.put("x", obs.x());
+        observation.put("lane", obs.lane());
+        observation.put("speed", obs.speed());
+        observation.put("obstacleDistances", obs.obstacleDistances());
+        Map<String, Object> reply = new LinkedHashMap<>();
+        reply.put("observation", observation);
+        reply.put("reward", result.reward());
+        reply.put("terminated", result.terminated());
+        reply.put("truncated", result.truncated());
+        reply.put("physicsTicks", result.physicsTicks());
+        reply.put("distanceMeters", result.distanceMeters());
+        if (!obs.obstacleTypes().isEmpty()) {
+            observation.put("y", obs.y());
+            observation.put("sliding", obs.sliding());
+            observation.put("obstacleTypes", obs.obstacleTypes());
+            var counts = result.verticalActions();
+            reply.put("verticalActions", Map.of("jumpStarts", counts.jumpStarts(),
+                    "slideStarts", counts.slideStarts(), "slideExtensions", counts.slideExtensions()));
+        }
+        return reply;
     }
 }

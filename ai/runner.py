@@ -17,6 +17,8 @@ TEST_SEED_START = 30_000
 WEAVE_TEST_SEED_START = 52_000
 MIXED_TEST_SEED_START = 72_000
 COURSES = ("LANE_BLOCKS", "LANE_WEAVE", "MIXED_ACTIONS")
+VERTICAL_EXECUTION_FIELDS = ("jump_starts", "slide_starts", "slide_extensions",
+                             "unconsumed_jump_actions", "unconsumed_slide_actions")
 
 
 def java_command(main_class="com.ycom.training.TrainingServer"):
@@ -132,12 +134,23 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS"):
         ignored_edge_actions += not changed_lanes and (
             (lane == -1 and action == LEFT) or (lane == 1 and action == RIGHT)
         )
+    jump_starts = slide_starts = slide_extensions = 0
+    if course == "MIXED_ACTIONS":
+        execution = result["verticalActions"]
+        jump_starts = execution["jumpStarts"]
+        slide_starts = execution["slideStarts"]
+        slide_extensions = execution["slideExtensions"]
+    # A press still buffered when the episode ends is also unconsumed.
     return {**result, "lane_changes": lane_changes, "ignored_edge_actions": ignored_edge_actions,
-            "jump_actions": jump_actions, "slide_actions": slide_actions}
+            "jump_actions": jump_actions, "slide_actions": slide_actions,
+            "total_actions": lane_changes + jump_actions + slide_actions,
+            "jump_starts": jump_starts, "slide_starts": slide_starts, "slide_extensions": slide_extensions,
+            "unconsumed_jump_actions": jump_actions - jump_starts,
+            "unconsumed_slide_actions": slide_actions - slide_starts - slide_extensions}
 
 
 def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLOCKS",
-              reference_policy=None, replay_seed=None):
+              reference_policy=None, current_policy=None, replay_seed=None):
     output.mkdir(parents=True, exist_ok=True)
     replay_seed = seed_start if replay_seed is None else replay_seed
     mixed_actions = course == "MIXED_ACTIONS"
@@ -145,11 +158,14 @@ def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLO
     random_action_count = 5 if mixed_actions else 3
     if reference_policy is not None:
         fixed_policies["dqn_reference"] = reference_policy
+    if current_policy is not None:
+        fixed_policies["dqn_current"] = current_policy
     if dqn_policy is not None:
         fixed_policies["dqn"] = dqn_policy
     results = {name: [] for name in ("random", *fixed_policies)}
     columns = ("seed", "policy", "distance_m", "physics_ticks", "outcome",
-               "lane_changes", "ignored_edge_actions", "course", "jump_actions", "slide_actions")
+               "lane_changes", "ignored_edge_actions", "course", "jump_actions", "slide_actions",
+               *VERTICAL_EXECUTION_FIELDS, "total_actions")
     with Runner(java_command()) as runner, (output / "results.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
@@ -169,6 +185,8 @@ def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLO
                     "course": course,
                     "jump_actions": result["jump_actions"],
                     "slide_actions": result["slide_actions"],
+                    **{field: result[field] for field in VERTICAL_EXECUTION_FIELDS},
+                    "total_actions": result["total_actions"],
                 }
                 results[name].append(row)
                 writer.writerow(row)
@@ -183,7 +201,8 @@ def write_summary(episodes, output, results):
     columns = ("policy", "episodes", "mean_distance_m", "median_distance_m", "timeouts",
                "mean_lane_changes", "mean_ignored_edge_actions",
                "lane_changes_per_100_m", "ignored_edge_actions_per_100_m",
-               "mean_jump_actions", "mean_slide_actions")
+               "mean_jump_actions", "mean_slide_actions", *(f"mean_{field}" for field in VERTICAL_EXECUTION_FIELDS),
+               "mean_total_actions")
     with (output / "summary.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
         writer.writerow(columns)
@@ -196,15 +215,18 @@ def write_summary(episodes, output, results):
             mean_ignored = statistics.mean(row["ignored_edge_actions"] for row in runs)
             mean_jumps = statistics.mean(row["jump_actions"] for row in runs)
             mean_slides = statistics.mean(row["slide_actions"] for row in runs)
+            mean_total = statistics.mean(row["total_actions"] for row in runs)
+            execution_means = [statistics.mean(row[field] for row in runs) for field in VERTICAL_EXECUTION_FIELDS]
             changes_rate = mean_changes * 100 / mean if mean else 0.0
             ignored_rate = mean_ignored * 100 / mean if mean else 0.0
             writer.writerow((name, episodes, f"{mean:.3f}", f"{median:.3f}", timeouts,
                              f"{mean_changes:.3f}", f"{mean_ignored:.3f}",
                              f"{changes_rate:.3f}", f"{ignored_rate:.3f}",
-                             f"{mean_jumps:.3f}", f"{mean_slides:.3f}"))
+                             f"{mean_jumps:.3f}", f"{mean_slides:.3f}",
+                             *(f"{value:.3f}" for value in execution_means), f"{mean_total:.3f}"))
             print(f"{name:13s} mean={mean:7.2f} m  median={median:7.2f} m  timeouts={timeouts}/{episodes}"
                   f"  mean lane changes={mean_changes:.2f}  mean ignored edge={mean_ignored:.2f}"
-                  f"  mean jumps={mean_jumps:.2f}  mean slides={mean_slides:.2f}")
+                  f"  mean jumps={mean_jumps:.2f}  mean slides={mean_slides:.2f}  mean total={mean_total:.2f}")
 
 
 def main():
@@ -215,6 +237,8 @@ def main():
                         help="Include a DQN checkpoint in the comparison.")
     parser.add_argument("--reference-model", type=Path, metavar="CHECKPOINT",
                         help="Include a reference checkpoint as the dqn_reference policy.")
+    parser.add_argument("--current-model", type=Path, metavar="CHECKPOINT",
+                        help="Include the previous optimized checkpoint as the dqn_current policy.")
     parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--seed-start", type=int,
                         help="Override the first seed (72000 for MIXED_ACTIONS, 52000 for LANE_WEAVE,"
@@ -232,7 +256,8 @@ def main():
         return
     if args.episodes < 1:
         parser.error("--episodes must be positive")
-    has_models = args.model is not None or args.reference_model is not None
+    model_paths = (args.model, args.reference_model, args.current_model)
+    has_models = any(path is not None for path in model_paths)
     seed_start = args.seed_start
     if seed_start is None:
         seed_start = {
@@ -247,14 +272,16 @@ def main():
 
     dqn_policy = None
     reference_policy = None
+    current_policy = None
     if has_models:
-        for path in (args.model, args.reference_model):
+        for path in model_paths:
             if path is not None and not path.is_file():
                 parser.error(f"Model checkpoint does not exist: {path}")
         from dqn import load_policy
 
         dqn_policy = load_policy(args.model) if args.model is not None else None
         reference_policy = load_policy(args.reference_model) if args.reference_model is not None else None
+        current_policy = load_policy(args.current_model) if args.current_model is not None else None
     if args.course == "MIXED_ACTIONS":
         default_output = ROOT / "target" / "runner-ai-mixed" / "evaluation"
     elif args.course == "LANE_WEAVE":
@@ -264,7 +291,7 @@ def main():
     else:
         default_output = ROOT / "target" / "runner-ai"
     benchmark(args.episodes, seed_start, args.output or default_output, dqn_policy, course=args.course,
-              reference_policy=reference_policy, replay_seed=args.replay_seed)
+              reference_policy=reference_policy, current_policy=current_policy, replay_seed=args.replay_seed)
 
 
 if __name__ == "__main__":

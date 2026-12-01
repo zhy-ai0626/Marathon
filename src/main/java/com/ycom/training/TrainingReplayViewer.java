@@ -5,6 +5,7 @@ import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayCodec;
 import com.ycom.replay.ScriptedInput;
 import com.ycom.resource.AssetManager;
+import com.ycom.settings.GameAction;
 import com.ycom.system.GameSession;
 import com.ycom.system.RenderSystem;
 import javafx.animation.AnimationTimer;
@@ -32,6 +33,8 @@ public final class TrainingReplayViewer extends Application {
     private AnimationTimer timer;
     private long lastFrame;
     private double elapsed;
+    private int jumpCommands;
+    private int slideCommands;
     private boolean died;
     private boolean paused;
 
@@ -56,7 +59,7 @@ public final class TrainingReplayViewer extends Application {
                 restart(stage);
             } else if (event.getCode() == KeyCode.SPACE && !finished()) {
                 paused = !paused;
-                stage.setTitle(paused ? TITLE + " · 已暂停 · 空格继续 / R 重播" : runningTitle());
+                showTitle(stage, paused ? TITLE + " · 已暂停 · 空格继续 / R 重播" : runningTitle());
             } else if (event.getCode() == KeyCode.ESCAPE) {
                 stage.close();
             }
@@ -83,9 +86,10 @@ public final class TrainingReplayViewer extends Application {
         paused = false;
         lastFrame = 0;
         elapsed = 0;
+        jumpCommands = slideCommands = 0;
         session = course.newSession(replay.header().seed(), true, () -> died = true);
         input = new ScriptedInput(replay.events());
-        stage.setTitle(runningTitle());
+        showTitle(stage, runningTitle());
         render();
     }
 
@@ -98,6 +102,12 @@ public final class TrainingReplayViewer extends Application {
         elapsed += frameSeconds;
         while (elapsed >= TICK_SECONDS && !finished()) {
             input.tick(session.ticks());
+            if (input.isActionJustPressed(GameAction.JUMP)) {
+                jumpCommands++;
+            }
+            if (input.isActionJustPressed(GameAction.SLIDE)) {
+                slideCommands++;
+            }
             session.update(TICK_SECONDS, input);
             elapsed -= TICK_SECONDS;
         }
@@ -107,9 +117,27 @@ public final class TrainingReplayViewer extends Application {
             boolean matches = session.ticks() == header.durationTicks()
                     && session.score() == header.finalScore() && session.distanceMeters() == header.finalDistance();
             String outcome = matches ? (died ? "碰撞" : "达到时限") : "回放结果与记录不一致";
-            stage.setTitle(TITLE + " · " + outcome + " · " + session.distanceMeters() + " 米 · R 重播");
+            showTitle(stage, TITLE + " · " + outcome + " · " + session.distanceMeters() + " 米 · R 重播");
+            if (course == TrainingCourse.MIXED_ACTIONS) {
+                var actions = session.player().verticalActions();
+                System.out.printf("Vertical actions: jumps=%d/%d slides=%d/%d/%d%n",
+                        jumpCommands, actions.jumpStarts(), slideCommands, actions.slideStarts(), actions.slideExtensions());
+            }
             System.out.printf("Replay finished: ticks=%d distance=%dm score=%d matched=%s%n",
                     session.ticks(), session.distanceMeters(), session.score(), matches);
+        } else if (course == TrainingCourse.MIXED_ACTIONS) {
+            showTitle(stage, runningTitle());
+        }
+    }
+
+    private void showTitle(Stage stage, String title) {
+        if (course == TrainingCourse.MIXED_ACTIONS) {
+            var actions = session.player().verticalActions();
+            title += " · 跳跃 指令/起跳 " + jumpCommands + "/" + actions.jumpStarts()
+                    + " · 滑铲 指令/开始/续时 " + slideCommands + "/" + actions.slideStarts() + "/" + actions.slideExtensions();
+        }
+        if (!title.equals(stage.getTitle())) {
+            stage.setTitle(title);
         }
     }
 

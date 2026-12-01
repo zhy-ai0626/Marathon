@@ -4,6 +4,7 @@ target/
 !**/src/test/**/target/
 .kotlin
 __pycache__/
+/ai/artifacts/
 
 ### IntelliJ IDEA ###
 .idea/modules.xml

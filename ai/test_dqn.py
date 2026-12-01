@@ -10,6 +10,30 @@ import dqn
 
 
 class DqnTest(unittest.TestCase):
+    def test_joint_action_checkpoint_prioritizes_completions_then_action_limits(self):
+        rank = dqn.joint_action_validation_rank
+        limits = (21.49, 9.064, 8.217)
+        self.assertGreater(rank(50, 50, 712.5, (25, 7, 7), limits),
+                           rank(49, 50, 705.0, (8, 7, 7), limits))
+        self.assertGreater(rank(50, 50, 712.5, (14, 8, 8), limits),
+                           rank(50, 50, 712.5, (6, 10, 7), limits))
+        self.assertGreater(rank(50, 50, 712.5, (7, 8, 8), limits),
+                           rank(50, 50, 712.5, (14, 8, 8), limits))
+
+    def test_joint_action_checkpoint_fallback_uses_normalized_violations(self):
+        rank = dqn.joint_action_validation_rank
+        limits = (20, 8, 8)
+        self.assertGreater(rank(50, 50, 712.5, (22, 8, 8), limits),
+                           rank(50, 50, 712.5, (10, 10, 6), limits))
+        self.assertGreater(rank(50, 50, 712.5, (10, 8, 0), (20, 8, 0)),
+                           rank(50, 50, 712.5, (8, 7, 1), (20, 8, 0)))
+
+    def test_vertical_cost_checkpoint_prioritizes_survival_floor_then_action_count(self):
+        rank = dqn.vertical_validation_rank
+        self.assertGreater(rank(49, 50, 705.0, 10, 12), rank(48, 50, 710.0, 8, 8))
+        self.assertGreater(rank(49, 50, 705.0, 10, 12), rank(50, 50, 712.5, 12, 14))
+        self.assertGreater(rank(50, 50, 712.5, 11, 11), rank(50, 50, 712.5, 8, 14))
+
     def test_double_dqn_bootstraps_at_timeout_but_not_at_collision(self):
         online = nn.Linear(dqn.INPUT_SIZE, dqn.ACTION_COUNT)
         target = nn.Linear(dqn.INPUT_SIZE, dqn.ACTION_COUNT)

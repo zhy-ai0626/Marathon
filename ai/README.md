@@ -54,6 +54,63 @@ python3 ai/runner.py --view target/runner-ai-mixed/evaluation/72000-dqn.replay.j
 
 在混合赛道的这组对比中，`dqn_reference` 是直接移植的三动作模型。
 
+## 五动作 DQN 的跳跃与滑铲效率
+
+对照源码提交为 `717bd47`。对照模型使用种子 84、48 万次训练决策和边界动作屏蔽，保留的是第 32 万步检查点。对照模型、训练日志和原评估的本地备份在 `ai/artifacts/vertical-efficiency/reference/`，`manifest.json` 记录校验值。
+
+本实验沿用同一架构、种子 84、48 万次训练决策和训练赛道种子 61000–70999。每发出一次跳跃或滑铲指令，Python 从当步训练奖励扣掉 `--vertical-action-cost`。Java 继续使用原有物理、动作缓冲和奖励。对照与候选模型先在 71000–71049 验证。两类指令相对对照各减少至少 30%，且至少跑满 49/50 的候选优先，候选间比较两类指令中较小的降幅。系数锁定后，用新种子 73000–73099 对原模型、优化版和规则策略做配对测试。
+
+```bash
+for cost in 0.03 0.08 0.16; do
+  python3 ai/dqn.py --course MIXED_ACTIONS --steps 480000 --seed 84 --mask-edge-actions \
+    --vertical-action-cost "$cost" --output "ai/artifacts/vertical-efficiency/cost-$cost"
+done
+```
+
+本次验证选中成本 `0.08` 的第 44 万步模型，三组候选的结果写入 `ai/artifacts/vertical-efficiency/validation-selection.csv`。在项目根目录复跑独立评估或查看配对录像。
+
+```bash
+python3 ai/runner.py --course MIXED_ACTIONS --seed-start 73000 --episodes 100 \
+  --model ai/artifacts/vertical-efficiency/cost-0.08/model.pt \
+  --reference-model ai/artifacts/vertical-efficiency/reference/seed84/model.pt \
+  --output ai/artifacts/vertical-efficiency/evaluation
+python3 ai/runner.py --view ai/artifacts/vertical-efficiency/evaluation/73000-dqn_reference.replay.json
+python3 ai/runner.py --view ai/artifacts/vertical-efficiency/evaluation/73000-dqn.replay.json
+```
+
+评估 CSV 同时记录发出的指令、实际起跳、滑铲开始、滑铲续时，以及未被物理系统消费的指令。未消费数也包括回合结束时还留在缓冲里的指令。滑铲续时会真实重置滑铲计时器。
+混合赛道回放的窗口标题显示累计指令和实际动作次数。
+
+100 条独立赛道上，两版 DQN 都跑满 30 秒。每局跳跃指令从 14.36 降到 8.24，滑铲指令从 18.48 降到 7.47。滑铲续时从 6.10 降到 0，生效换道从 21.49 增到 71.73。逐局与汇总结果保存在 `ai/artifacts/vertical-efficiency/evaluation/`。
+
+## 三类动作的联合成本
+
+保持纵向动作成本 `0.08` 和边界动作屏蔽，只给确实改变目标车道的换道扣奖励。三个候选都使用训练随机种子 84、48 万决策步和相同的训练赛道池。每个检查点用 71000–71049 验证。优先跑满所有验证赛道，然后按生效换道、跳跃指令和滑铲指令的上限 21.49、9.064、8.217 筛选模型，达标时选总动作数最少的。总动作数是生效换道加跳跃指令和滑铲指令。
+
+```bash
+for cost in 0.06 0.12 0.24; do
+  python3 ai/dqn.py --course MIXED_ACTIONS --steps 480000 --seed 84 --mask-edge-actions \
+    --vertical-action-cost 0.08 --lane-change-cost "$cost" --validation-action-limits 21.49 9.064 8.217 \
+    --output "ai/artifacts/joint-action-efficiency/cost-$cost"
+done
+```
+
+验证集选定模型后，用 74000–74099 做主测试，并在上一轮的 73000–73099 做对照复测。四个固定比较对象为规则、原 DQN、纵向优化 DQN 和新 DQN。评估器用 `--reference-model`、`--current-model` 和 `--model` 分别加载三份模型。
+
+三个候选各有跑满验证集的检查点，全部动作达标的检查点为零。跨系数优先选择满足动作上限项数最多的跑满模型，因而锁定 `0.24` 的第 48 万步模型。该模型的验证均值为每局生效换道 11.98 次、跳跃 7.78 次、滑铲 12.40 次。选型结果在 `ai/artifacts/joint-action-efficiency/validation-selection.csv`。
+
+```bash
+for first_seed in 74000 73000; do
+  python3 ai/runner.py --course MIXED_ACTIONS --seed-start "$first_seed" --episodes 100 \
+    --reference-model ai/artifacts/vertical-efficiency/reference/seed84/model.pt \
+    --current-model ai/artifacts/vertical-efficiency/cost-0.08/model.pt \
+    --model ai/artifacts/joint-action-efficiency/cost-0.24/model.pt \
+    --output "ai/artifacts/joint-action-efficiency/test-$first_seed"
+done
+```
+
+主测试跑满 100/100，生效换道 12.18 次、跳跃指令 7.87 次、滑铲指令 12.52 次，合计 32.57 次。滑铲高于 8.217 次的上限，因此本次未通过全部验收。旧种子复测也跑满 100/100，三类动作分别为 12.30、7.85 和 12.27 次。
+
 ## 训练接口
 
 `dqn.py` 与基线共用 `runner.py` 的 `Runner.reset(seed)` 和 `Runner.step(action)`。每个 `Runner` 拥有自己的 Java 进程，同一进程顺序运行不同回合。

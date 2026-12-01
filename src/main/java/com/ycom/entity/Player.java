@@ -27,9 +27,14 @@ public class Player extends AnimatedObject {
         BOOSTED_INVINCIBLE
     }
 
+    public record VerticalActions(int jumpStarts, int slideStarts, int slideExtensions) {}
+
     private volatile PlayerState state = PlayerState.RUNNING;
     private double velocityY;
     private volatile double slideTimer;
+    private int jumpStarts;
+    private int slideStarts;
+    private int slideExtensions;
     private volatile boolean hasMagnet;
     private volatile boolean isBoosted;
     private volatile boolean isReviveInvincible;
@@ -68,12 +73,18 @@ public class Player extends AnimatedObject {
 
         boolean grounded = Math.abs(getY() - floorY) <= 0.0001;
         if (grounded && context.input().consumeBufferedAction(GameAction.JUMP)) {
+            jumpStarts++;
             velocityY = Config.JUMP_VELOCITY;
             clearSlide();
             state = PlayerState.JUMPING;
         }
 
         if (grounded && context.input().consumeBufferedAction(GameAction.SLIDE)) {
+            if (isSliding()) {
+                slideExtensions++;
+            } else {
+                slideStarts++;
+            }
             state = PlayerState.SLIDING;
             slideTimer = Config.SLIDE_DURATION;
             setHeight(Config.PLAYER_SLIDING_HEIGHT);
@@ -172,6 +183,11 @@ public class Player extends AnimatedObject {
 
     public boolean isSliding() {
         return slideTimer > 0.0;
+    }
+
+    /** Cumulative inputs applied to the player's vertical movement this session. */
+    public VerticalActions verticalActions() {
+        return new VerticalActions(jumpStarts, slideStarts, slideExtensions);
     }
 
     public PlayerState state() {

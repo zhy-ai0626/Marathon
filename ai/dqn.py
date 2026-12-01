@@ -12,7 +12,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from runner import LEFT, RIGHT, ROOT, Runner, java_command, run_episode
+from runner import JUMP, LEFT, RIGHT, ROOT, SLIDE, Runner, java_command, run_episode
 
 
 COURSE_SEEDS = {
@@ -34,6 +34,7 @@ WARMUP_STEPS = 1_000
 UPDATE_INTERVAL = 4
 TARGET_INTERVAL = 1_000
 CHECKPOINT_VERSION = 1
+VERTICAL_VALIDATION_MIN_COMPLETION_PERCENT = 98
 
 
 def encode_observation(observation, course="LANE_BLOCKS"):
@@ -169,8 +170,26 @@ def optimize(online, target, optimizer, replay, mask_edge_actions=False):
     return loss.item()
 
 
+def vertical_validation_rank(timeouts, episodes, mean_distance, jump_actions, slide_actions):
+    vertical_actions = jump_actions + slide_actions
+    if timeouts * 100 >= episodes * VERTICAL_VALIDATION_MIN_COMPLETION_PERCENT:
+        return (1, -vertical_actions, -max(jump_actions, slide_actions), timeouts, mean_distance)
+    return (0, timeouts, mean_distance, -vertical_actions)
+
+
+def joint_action_validation_rank(timeouts, episodes, mean_distance, action_counts, action_limits):
+    violations = [
+        max(0.0, count - limit) / (limit if limit > 0 else 1.0)
+        for count, limit in zip(action_counts, action_limits, strict=True)
+    ]
+    return (
+        timeouts == episodes, timeouts, not any(violations),
+        -max(violations), -sum(violations), -sum(action_counts), mean_distance,
+    )
+
+
 def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_change_cost=0.0,
-          mask_edge_actions=False):
+          mask_edge_actions=False, vertical_action_cost=0.0, validation_action_limits=None):
     torch.set_num_threads(1)
     torch.manual_seed(seed)
     torch.use_deterministic_algorithms(True)
@@ -196,8 +215,10 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
         "validation_mean_distance_m", "validation_median_distance_m",
         "validation_timeouts", "validation_episodes", "validation_mean_lane_changes",
         "validation_mean_ignored_edge_actions", "validation_mean_jump_actions", "validation_mean_slide_actions",
-        "course", "lane_change_cost", "mask_edge_actions", "checkpoint",
+        "course", "lane_change_cost", "vertical_action_cost", "mask_edge_actions", "checkpoint",
     )
+    if validation_action_limits is not None:
+        fields += ("validation_action_limits",)
     with (
         Runner(command) as runner,
         Runner(command) as validator,
@@ -217,7 +238,14 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
             ignored_actions = statistics.mean(result["ignored_edge_actions"] for result in results)
             jump_actions = statistics.mean(result.get("jump_actions", 0) for result in results)
             slide_actions = statistics.mean(result.get("slide_actions", 0) for result in results)
-            rank = (mean, -lane_changes, -ignored_actions, timeouts) if rank_by_efficiency else (mean, timeouts)
+            if validation_action_limits is not None:
+                rank = joint_action_validation_rank(
+                    timeouts, len(results), mean, (lane_changes, jump_actions, slide_actions), validation_action_limits,
+                )
+            elif vertical_action_cost > 0:
+                rank = vertical_validation_rank(timeouts, len(results), mean, jump_actions, slide_actions)
+            else:
+                rank = (mean, -lane_changes, -ignored_actions, timeouts) if rank_by_efficiency else (mean, timeouts)
             improved = best is None or rank > best
             if improved:
                 best = rank
@@ -230,6 +258,7 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                         "course": course,
                         "network_shape": network_shape(course),
                         "lane_change_cost": lane_change_cost,
+                        "vertical_action_cost": vertical_action_cost,
                         "mask_edge_actions": mask_edge_actions,
                         "validation_mean_distance_m": mean,
                         "validation_timeouts": timeouts,
@@ -237,6 +266,8 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                         "validation_mean_ignored_edge_actions": ignored_actions,
                         "validation_mean_jump_actions": jump_actions,
                         "validation_mean_slide_actions": slide_actions,
+                        **({"validation_action_limits": tuple(validation_action_limits)}
+                           if validation_action_limits is not None else {}),
                     },
                     output / "model.pt",
                 )
@@ -257,15 +288,19 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                     "validation_mean_slide_actions": f"{slide_actions:.3f}",
                     "course": course,
                     "lane_change_cost": lane_change_cost,
+                    "vertical_action_cost": vertical_action_cost,
                     "mask_edge_actions": mask_edge_actions,
                     "checkpoint": "best" if improved else "",
+                    **({"validation_action_limits": " ".join(map(str, validation_action_limits))}
+                       if validation_action_limits is not None else {}),
                 }
             )
             log.flush()
             print(
                 f"step {step:>7} | validation mean {mean:7.2f} m | "
                 f"timeouts {timeouts}/{len(results)} | lane changes {lane_changes:.1f} | "
-                f"ignored edge {ignored_actions:.1f}{' | saved' if improved else ''}",
+                f"ignored edge {ignored_actions:.1f} | jumps {jump_actions:.1f} | "
+                f"slides {slide_actions:.1f}{' | saved' if improved else ''}",
                 flush=True,
             )
 
@@ -284,7 +319,8 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
             next_observation = result["observation"]
             next_state = encode_observation(next_observation, course)
             changed_lane = next_observation["lane"] != observation["lane"]
-            reward = result["reward"] - lane_change_cost * changed_lane
+            issued_vertical_action = action in (JUMP, SLIDE)
+            reward = result["reward"] - lane_change_cost * changed_lane - vertical_action_cost * issued_vertical_action
             replay.add(state, action, reward, next_state, result["terminated"])
             if step >= WARMUP_STEPS and step % UPDATE_INTERVAL == 0:
                 recent_losses.append(optimize(online, target, optimizer, replay, mask_edge_actions))
@@ -311,8 +347,12 @@ def main():
     parser.add_argument("--course", choices=COURSE_SEEDS, default="LANE_BLOCKS")
     parser.add_argument("--lane-change-cost", type=float, default=0.0,
                         help="Reward deducted for each lane change that occurred.")
+    parser.add_argument("--vertical-action-cost", type=float, default=0.0,
+                        help="Reward deducted for each jump or slide command in MIXED_ACTIONS.")
     parser.add_argument("--mask-edge-actions", action="store_true",
                         help="Exclude outward moves at the edges during training and inference.")
+    parser.add_argument("--validation-action-limits", nargs=3, type=float, metavar=("LANE", "JUMP", "SLIDE"),
+                        help="Mean action limits for MIXED_ACTIONS checkpoint selection after completion count.")
     args = parser.parse_args()
     if args.steps < 1 or args.validation_interval < 1:
         parser.error("--steps and --validation-interval must be positive")
@@ -320,6 +360,15 @@ def main():
         parser.error("--seed must be an unsigned 32-bit integer")
     if not isfinite(args.lane_change_cost) or args.lane_change_cost < 0:
         parser.error("--lane-change-cost must be finite and nonnegative")
+    if not isfinite(args.vertical_action_cost) or args.vertical_action_cost < 0:
+        parser.error("--vertical-action-cost must be finite and nonnegative")
+    if args.vertical_action_cost > 0 and args.course != "MIXED_ACTIONS":
+        parser.error("--vertical-action-cost requires --course MIXED_ACTIONS")
+    if args.validation_action_limits is not None:
+        if args.course != "MIXED_ACTIONS":
+            parser.error("--validation-action-limits requires --course MIXED_ACTIONS")
+        if any(not isfinite(limit) or limit < 0 for limit in args.validation_action_limits):
+            parser.error("--validation-action-limits must be finite and nonnegative")
     default_dir = {
         "LANE_BLOCKS": "runner-ai-dqn",
         "LANE_WEAVE": "runner-ai-weave",
@@ -327,9 +376,11 @@ def main():
     }[args.course]
     if args.lane_change_cost > 0 or args.mask_edge_actions:
         default_dir += "-efficient"
+    if args.vertical_action_cost > 0:
+        default_dir += f"-vertical-{args.vertical_action_cost}"
     output = args.output if args.output is not None else ROOT / "target" / default_dir
     train(args.steps, args.seed, output, args.validation_interval, args.course,
-          args.lane_change_cost, args.mask_edge_actions)
+          args.lane_change_cost, args.mask_edge_actions, args.vertical_action_cost, args.validation_action_limits)
 
 
 if __name__ == "__main__":

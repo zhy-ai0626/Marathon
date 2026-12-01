@@ -72,7 +72,7 @@ public final class TrainingRun {
                               double y, boolean sliding, List<String> obstacleTypes) {}
 
     public record Result(Observation observation, double reward, boolean terminated, boolean truncated,
-                         int physicsTicks, double distanceMeters) {}
+                         int physicsTicks, double distanceMeters, Player.VerticalActions verticalActions) {}
 
     private final TrainingCourse course;
     private final List<EntitySpec> obstacles;
@@ -123,7 +123,9 @@ public final class TrainingRun {
     }
 
     private Result result(double reward) {
-        return new Result(observe(), reward, died, !died && finished(), session.ticks(), session.player().getZ());
+        Player player = session.player();
+        return new Result(observe(), reward, died, !died && finished(), session.ticks(), player.getZ(),
+                player.verticalActions());
     }
 
     private Observation observe() {

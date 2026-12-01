@@ -1,6 +1,7 @@
 package com.ycom.training;
 
 import com.ycom.core.Config;
+import com.ycom.entity.Player;
 import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayCodec;
 import com.ycom.replay.ReplayPlayer;
@@ -97,12 +98,50 @@ class TrainingMixedActionsTest {
                     assertEquals(MIXED_ACTIONS.replayMode(), replay.header().mode());
                     assertTrue(replay.events().stream().anyMatch(event -> event.action() == Replay.Action.JUMP));
                     assertTrue(replay.events().stream().anyMatch(event -> event.action() == Replay.Action.SLIDE));
+                    assertTrue(result.verticalActions().jumpStarts() > 0);
+                    assertTrue(result.verticalActions().slideStarts() > 0);
                     var playback = ReplayPlayer.simulate(replay);
                     assertEquals(result.physicsTicks(), playback.ticksSimulated());
                     assertEquals(result.distanceMeters(), playback.trace().at(playback.ticksSimulated() - 1).z());
                 }
             }
         }
+    }
+
+    @Test
+    void countsJumpOnlyWhenTheBufferedRequestStartsATakeoff() {
+        TrainingRun run = new TrainingRun(MIXED_ACTIONS, 61_000);
+        var first = run.step(JUMP);
+        assertEquals(1, first.verticalActions().jumpStarts());
+        assertTrue(first.observation().y() > 0.0);
+
+        var result = run.step(JUMP);
+        assertEquals(1, result.verticalActions().jumpStarts());
+        double previousY;
+        do {
+            previousY = result.observation().y();
+            result = run.step(KEEP);
+        } while (result.observation().y() > 1.4 || result.observation().y() >= previousY);
+        assertTrue(result.observation().y() > 0.0, "expected a decision just before landing");
+        assertEquals(1, result.verticalActions().jumpStarts(), "request made early in the jump expired");
+
+        result = run.step(JUMP);
+        assertEquals(2, result.verticalActions().jumpStarts(), "request made before landing was buffered");
+        assertTrue(result.observation().y() > 0.0);
+    }
+
+    @Test
+    void countsSlideStartsSeparatelyFromExtensions() {
+        TrainingRun run = new TrainingRun(MIXED_ACTIONS, 61_000);
+        assertEquals(new Player.VerticalActions(0, 1, 0), run.step(SLIDE).verticalActions());
+        var result = run.step(SLIDE);
+        assertEquals(new Player.VerticalActions(0, 1, 1), result.verticalActions());
+        for (int decision = 0; decision < 6; decision++) {
+            result = run.step(KEEP);
+        }
+        assertTrue(result.observation().sliding(), "extension still active after the original timer");
+        assertFalse(run.step(KEEP).observation().sliding());
+        assertEquals(new Player.VerticalActions(0, 2, 1), run.step(SLIDE).verticalActions());
     }
 
     @Test
@@ -119,10 +158,18 @@ class TrainingMixedActionsTest {
         TrainingServer.serve(new BufferedReader(new StringReader(commands)), new PrintWriter(output));
         var replies = output.toString().lines().map(Json::parseObject).toList();
         assertFalse(Json.getObject(replies.getFirst(), "observation").containsKey("obstacleTypes"));
+        assertFalse(replies.getFirst().containsKey("verticalActions"));
         assertTrue(replies.get(1).containsKey("error"));
         assertTrue(Json.getObject(replies.get(2), "observation").containsKey("obstacleTypes"));
+        var counts = Json.getObject(replies.get(2), "verticalActions");
+        assertEquals(0, Json.getInt(counts, "jumpStarts", -1));
+        assertEquals(0, Json.getInt(counts, "slideStarts", -1));
+        assertEquals(0, Json.getInt(counts, "slideExtensions", -1));
         assertTrue(Json.getDouble(Json.getObject(replies.get(3), "observation"), "y", 0.0) > 0.0);
+        assertEquals(1, Json.getInt(Json.getObject(replies.get(3), "verticalActions"), "jumpStarts", -1));
+        assertEquals(0, Json.getInt(Json.getObject(replies.get(4), "verticalActions"), "jumpStarts", -1));
         assertTrue(Json.getBool(Json.getObject(replies.get(5), "observation"), "sliding", false));
+        assertEquals(1, Json.getInt(Json.getObject(replies.get(5), "verticalActions"), "slideStarts", -1));
     }
 
     private static long firstGateSeed(EntityType type) {
