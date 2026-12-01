@@ -7,6 +7,7 @@ import com.ycom.core.RunRng;
 import com.ycom.core.TimeManager;
 import com.ycom.entity.EntityUpdateContext;
 import com.ycom.event.EventBus;
+import com.ycom.event.GameOverEvent;
 import com.ycom.world.GameWorld;
 
 import java.util.List;
@@ -39,6 +40,7 @@ public class GameSession {
     private final Runnable onPlayerDied;
     private boolean pendingHeadStart;
     private boolean pendingPlayerDeath;
+    private String lastCollisionType;
     private boolean reviveUsed;
     private int ticks;
 
@@ -107,6 +109,12 @@ public class GameSession {
         scoreSystem.setCoins(startingCoins);
         world.getPlayer().setRevivalCount(startingCapsules);
         pendingHeadStart = headStart;
+        // Record the first fatal hit in the tick before marking the death callback pending.
+        eventBus.subscribe(GameOverEvent.class, event -> {
+            if (!pendingPlayerDeath) {
+                lastCollisionType = event.reason();
+            }
+        });
         RunEventHandlers.register(eventBus, world, particleSystem, effectSystem, () -> pendingPlayerDeath = true);
     }
 
@@ -118,6 +126,11 @@ public class GameSession {
     /** Number of fixed physics ticks simulated so far (the replay time base). */
     public int ticks() {
         return ticks;
+    }
+
+    /** Obstacle avoidance type from the latest fatal collision, if any. */
+    public String lastCollisionType() {
+        return lastCollisionType;
     }
 
     /** The live player entity (read-only use, e.g. replay ghost sampling). */

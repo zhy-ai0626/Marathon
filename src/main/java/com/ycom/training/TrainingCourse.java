@@ -1,6 +1,7 @@
 package com.ycom.training;
 
 import com.ycom.core.Config;
+import com.ycom.replay.Replay;
 import com.ycom.system.EntitySpec;
 import com.ycom.system.EntityType;
 import com.ycom.system.GameSession;
@@ -47,6 +48,14 @@ public enum TrainingCourse {
     }
 
     public List<EntitySpec> obstacles(long seed) {
+        return obstacles(seed, tickLimit);
+    }
+
+    /** Extends a seeded course without changing its earlier obstacle sequence. */
+    public List<EntitySpec> obstacles(long seed, int tickLimit) {
+        if (tickLimit <= 0 || tickLimit > Replay.MAX_DURATION_TICKS) {
+            throw new IllegalArgumentException("Invalid training episode tick limit: " + tickLimit);
+        }
         if (this == SINGLE_GATE) {
             return List.of(new EntitySpec(FIRST_OBSTACLE_Z, 0, EntityType.LANE_BLOCK));
         }
@@ -133,6 +142,10 @@ public enum TrainingCourse {
     }
 
     public GameSession newSession(long seed, boolean renderSnapshots, Runnable onPlayerDied) {
-        return GameSession.forObstacleCourse(DIFFICULTY, seed, obstacles(seed), renderSnapshots, onPlayerDied);
+        return newSession(seed, tickLimit, renderSnapshots, onPlayerDied);
+    }
+
+    public GameSession newSession(long seed, int tickLimit, boolean renderSnapshots, Runnable onPlayerDied) {
+        return GameSession.forObstacleCourse(DIFFICULTY, seed, obstacles(seed, tickLimit), renderSnapshots, onPlayerDied);
     }
 }

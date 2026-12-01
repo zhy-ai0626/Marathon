@@ -17,6 +17,8 @@ TEST_SEED_START = 30_000
 WEAVE_TEST_SEED_START = 52_000
 MIXED_TEST_SEED_START = 72_000
 COURSES = ("LANE_BLOCKS", "LANE_WEAVE", "MIXED_ACTIONS")
+PHYSICS_TICKS_PER_SECOND = 60
+MAX_DURATION_SECONDS = 600
 VERTICAL_EXECUTION_FIELDS = ("jump_starts", "slide_starts", "slide_extensions",
                              "unconsumed_jump_actions", "unconsumed_slide_actions")
 
@@ -73,8 +75,13 @@ class Runner:
             raise ValueError(response["error"])
         return response
 
-    def reset(self, seed, course="LANE_BLOCKS"):
-        return self._request("reset", seed=str(seed), course=course)
+    def reset(self, seed, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False):
+        fields = {"seed": str(seed), "course": course}
+        if duration_seconds is not None:
+            fields["durationSeconds"] = duration_seconds
+        if five_actions:
+            fields["fiveActions"] = True
+        return self._request("reset", **fields)
 
     def step(self, action):
         return self._request("step", action=action)
@@ -118,8 +125,13 @@ def mixed_rule_action(observation):
     return rule_action(observation)
 
 
-def run_episode(runner, seed, policy, course="LANE_BLOCKS"):
-    result = runner.reset(seed, course)
+def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False):
+    reset_options = {}
+    if duration_seconds is not None:
+        reset_options["duration_seconds"] = duration_seconds
+    if five_actions:
+        reset_options["five_actions"] = True
+    result = runner.reset(seed, course, **reset_options)
     lane_changes = ignored_edge_actions = 0
     jump_actions = slide_actions = 0
     while not result["terminated"] and not result["truncated"]:
@@ -135,7 +147,7 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS"):
             (lane == -1 and action == LEFT) or (lane == 1 and action == RIGHT)
         )
     jump_starts = slide_starts = slide_extensions = 0
-    if course == "MIXED_ACTIONS":
+    if course == "MIXED_ACTIONS" or five_actions:
         execution = result["verticalActions"]
         jump_starts = execution["jumpStarts"]
         slide_starts = execution["slideStarts"]
@@ -149,13 +161,39 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS"):
             "unconsumed_slide_actions": slide_actions - slide_starts - slide_extensions}
 
 
+def collect_failure(failures, limit, row, observation, runner, recording):
+    if len(failures) == limit:
+        collision_types = [metadata["collision_type"] for metadata, _ in failures]
+        if row["collision_type"] in collision_types:
+            return
+        duplicate = next((i for i, kind in enumerate(collision_types) if collision_types.count(kind) > 1), None)
+        if duplicate is None:
+            return
+        failures.pop(duplicate)
+    metadata = {
+        "seed": row["seed"],
+        "course": row["course"],
+        "collision_type": row["collision_type"],
+        "distance_m": row["distance_m"],
+        "physics_ticks": row["physics_ticks"],
+        "elapsed_seconds": round(row["physics_ticks"] / PHYSICS_TICKS_PER_SECOND, 3),
+        "lane": observation["lane"],
+        "x": observation.get("x"),
+        "y": observation.get("y"),
+        "sliding": observation.get("sliding"),
+        "replay": f"{row['seed']}-dqn-failure.replay.json",
+    }
+    failures.append((metadata, recording if recording is not None else runner.replay()))
+
+
 def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLOCKS",
-              reference_policy=None, current_policy=None, replay_seed=None, skip_random=False):
+              reference_policy=None, current_policy=None, replay_seed=None, skip_random=False,
+              duration_seconds=None, five_actions=False, failure_replays=0, skip_paired_replays=False):
     output.mkdir(parents=True, exist_ok=True)
     replay_seed = seed_start if replay_seed is None else replay_seed
     mixed_actions = course == "MIXED_ACTIONS"
     fixed_policies = {"rule": mixed_rule_action if mixed_actions else rule_action}
-    random_action_count = 5 if mixed_actions else 3
+    random_action_count = 5 if mixed_actions or five_actions else 3
     if reference_policy is not None:
         fixed_policies["dqn_reference"] = reference_policy
     if current_policy is not None:
@@ -164,9 +202,10 @@ def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLO
         fixed_policies["dqn"] = dqn_policy
     policy_names = fixed_policies if skip_random else ("random", *fixed_policies)
     results = {name: [] for name in policy_names}
+    failures = []
     columns = ("seed", "policy", "distance_m", "physics_ticks", "outcome",
                "lane_changes", "ignored_edge_actions", "course", "jump_actions", "slide_actions",
-               *VERTICAL_EXECUTION_FIELDS, "total_actions")
+               *VERTICAL_EXECUTION_FIELDS, "total_actions", "collision_type")
     with Runner(java_command()) as runner, (output / "results.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
@@ -176,7 +215,8 @@ def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLO
                 rng = random.Random(seed ^ 0x52A8)
                 policies = {"random": lambda _: rng.randrange(random_action_count), **fixed_policies}
             for name, policy in policies.items():
-                result = run_episode(runner, seed, policy, course=course)
+                result = run_episode(runner, seed, policy, course=course,
+                                     duration_seconds=duration_seconds, five_actions=five_actions)
                 row = {
                     "seed": seed,
                     "policy": name,
@@ -190,12 +230,23 @@ def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLO
                     "slide_actions": result["slide_actions"],
                     **{field: result[field] for field in VERTICAL_EXECUTION_FIELDS},
                     "total_actions": result["total_actions"],
+                    "collision_type": result.get("collisionType"),
                 }
                 results[name].append(row)
                 writer.writerow(row)
-                if seed == replay_seed:
-                    (output / f"{seed}-{name}.replay.json").write_text(runner.replay() + "\n", encoding="utf-8")
+                recording = None
+                if not skip_paired_replays and seed == replay_seed:
+                    recording = runner.replay()
+                    (output / f"{seed}-{name}.replay.json").write_text(recording + "\n", encoding="utf-8")
+                if failure_replays and name == "dqn" and result["terminated"]:
+                    collect_failure(failures, failure_replays, row, result["observation"], runner, recording)
 
+    if failure_replays:
+        for metadata, recording in failures:
+            (output / metadata["replay"]).write_text(recording + "\n", encoding="utf-8")
+        (output / "failures.json").write_text(
+            json.dumps([metadata for metadata, _ in failures], indent=2) + "\n", encoding="utf-8"
+        )
     write_summary(episodes, output, results)
     print(f"Results and paired replay files: {output.resolve()}")
 
@@ -205,7 +256,7 @@ def write_summary(episodes, output, results):
                "mean_lane_changes", "mean_ignored_edge_actions",
                "lane_changes_per_100_m", "ignored_edge_actions_per_100_m",
                "mean_jump_actions", "mean_slide_actions", *(f"mean_{field}" for field in VERTICAL_EXECUTION_FIELDS),
-               "mean_total_actions")
+               "mean_total_actions", "actions_per_minute")
     with (output / "summary.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
         writer.writerow(columns)
@@ -219,6 +270,8 @@ def write_summary(episodes, output, results):
             mean_jumps = statistics.mean(row["jump_actions"] for row in runs)
             mean_slides = statistics.mean(row["slide_actions"] for row in runs)
             mean_total = statistics.mean(row["total_actions"] for row in runs)
+            simulated_minutes = sum(row["physics_ticks"] for row in runs) / (60 * PHYSICS_TICKS_PER_SECOND)
+            actions_per_minute = sum(row["total_actions"] for row in runs) / simulated_minutes if simulated_minutes else 0.0
             execution_means = [statistics.mean(row[field] for row in runs) for field in VERTICAL_EXECUTION_FIELDS]
             changes_rate = mean_changes * 100 / mean if mean else 0.0
             ignored_rate = mean_ignored * 100 / mean if mean else 0.0
@@ -226,10 +279,12 @@ def write_summary(episodes, output, results):
                              f"{mean_changes:.3f}", f"{mean_ignored:.3f}",
                              f"{changes_rate:.3f}", f"{ignored_rate:.3f}",
                              f"{mean_jumps:.3f}", f"{mean_slides:.3f}",
-                             *(f"{value:.3f}" for value in execution_means), f"{mean_total:.3f}"))
+                             *(f"{value:.3f}" for value in execution_means), f"{mean_total:.3f}",
+                             f"{actions_per_minute:.3f}"))
             print(f"{name:13s} mean={mean:7.2f} m  median={median:7.2f} m  timeouts={timeouts}/{episodes}"
                   f"  mean lane changes={mean_changes:.2f}  mean ignored edge={mean_ignored:.2f}"
-                  f"  mean jumps={mean_jumps:.2f}  mean slides={mean_slides:.2f}  mean total={mean_total:.2f}")
+                  f"  mean jumps={mean_jumps:.2f}  mean slides={mean_slides:.2f}  mean total={mean_total:.2f}"
+                  f"  actions/min={actions_per_minute:.2f}")
 
 
 def main():
@@ -243,12 +298,20 @@ def main():
     parser.add_argument("--current-model", type=Path, metavar="CHECKPOINT",
                         help="Include the previous optimized checkpoint as the dqn_current policy.")
     parser.add_argument("--skip-random", action="store_true", help="Omit the random policy from the comparison.")
+    parser.add_argument("--duration-seconds", type=int,
+                        help="Maximum simulated seconds per episode (default: 30).")
+    parser.add_argument("--five-actions", action="store_true",
+                        help="Expose all five actions and mixed-model observations on lane-only courses.")
+    parser.add_argument("--failure-replays", type=int, default=0,
+                        help="Save up to this many additional collision replays from --model.")
     parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--seed-start", type=int,
                         help="Override the first seed (72000 for MIXED_ACTIONS, 52000 for LANE_WEAVE,"
                         " 30000 for LANE_BLOCKS model evaluation).")
     parser.add_argument("--replay-seed", type=int,
                         help="Save the paired replays for this seed instead of the first evaluated seed.")
+    parser.add_argument("--skip-paired-replays", action="store_true",
+                        help="Omit ordinary paired replays while retaining any requested failure replays.")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.view is not None:
@@ -260,6 +323,10 @@ def main():
         return
     if args.episodes < 1:
         parser.error("--episodes must be positive")
+    if args.duration_seconds is not None and not 1 <= args.duration_seconds <= MAX_DURATION_SECONDS:
+        parser.error(f"--duration-seconds must be between 1 and {MAX_DURATION_SECONDS}")
+    if args.failure_replays < 0 or (args.failure_replays and args.model is None):
+        parser.error("--failure-replays must be nonnegative and requires --model when positive")
     model_paths = (args.model, args.reference_model, args.current_model)
     has_models = any(path is not None for path in model_paths)
     seed_start = args.seed_start
@@ -296,7 +363,9 @@ def main():
         default_output = ROOT / "target" / "runner-ai"
     benchmark(args.episodes, seed_start, args.output or default_output, dqn_policy, course=args.course,
               reference_policy=reference_policy, current_policy=current_policy, replay_seed=args.replay_seed,
-              skip_random=args.skip_random)
+              skip_random=args.skip_random, duration_seconds=args.duration_seconds,
+              five_actions=args.five_actions, failure_replays=args.failure_replays,
+              skip_paired_replays=args.skip_paired_replays)
 
 
 if __name__ == "__main__":

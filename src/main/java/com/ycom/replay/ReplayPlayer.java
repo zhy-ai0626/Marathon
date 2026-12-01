@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ReplayPlayer {
 
     /** Safety cap: ten minutes of physics at 60 ticks per second. */
-    public static final int MAX_SIMULATED_TICKS = 36_000;
+    public static final int MAX_SIMULATED_TICKS = Replay.MAX_DURATION_TICKS;
 
     /** Outcome of a full offline re-simulation. */
     public record Result(GhostTrace trace, int finalScore, int finalDistance, int ticksSimulated) {}
@@ -61,7 +61,8 @@ public final class ReplayPlayer {
             GameSession sim = trainingCourse == null
                     ? new GameSession(parseDifficulty(h.difficulty()), parseMode(h.mode()), h.seed(),
                             h.startingCoins(), h.startingCapsules(), h.headStart(), () -> died.set(true), true)
-                    : trainingCourse.newSession(h.seed(), false, () -> died.set(true));
+                    : trainingCourse.newSession(h.seed(), Math.max(trainingCourse.tickLimit(), limit),
+                            false, () -> died.set(true));
             int t = 0;
             for (; t < limit; t++) {
                 Replay.Action revive = revives.get(t);

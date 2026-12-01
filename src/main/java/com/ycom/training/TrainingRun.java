@@ -72,9 +72,11 @@ public final class TrainingRun {
                               double y, boolean sliding, List<String> obstacleTypes) {}
 
     public record Result(Observation observation, double reward, boolean terminated, boolean truncated,
-                         int physicsTicks, double distanceMeters, Player.VerticalActions verticalActions) {}
+                         int physicsTicks, double distanceMeters, Player.VerticalActions verticalActions,
+                         String collisionType) {}
 
-    private final TrainingCourse course;
+    private final int tickLimit;
+    private final boolean fiveActions;
     private final List<EntitySpec> obstacles;
     private final GameSession session;
     private final ReplayRecorder recorder;
@@ -83,8 +85,13 @@ public final class TrainingRun {
     private boolean died;
 
     public TrainingRun(TrainingCourse course, long seed) {
-        this.course = course;
-        obstacles = course.obstacles(seed);
+        this(course, seed, course.tickLimit(), false);
+    }
+
+    public TrainingRun(TrainingCourse course, long seed, int tickLimit, boolean fiveActions) {
+        this.tickLimit = tickLimit;
+        this.fiveActions = fiveActions || course == TrainingCourse.MIXED_ACTIONS;
+        obstacles = course.obstacles(seed, tickLimit);
         session = GameSession.forObstacleCourse(TrainingCourse.DIFFICULTY, seed, obstacles, false, () -> died = true);
         recorder = new ReplayRecorder(seed, course.replayMode(), TrainingCourse.DIFFICULTY.name(),
                 TrackTheme.CLASSIC_UKIYO_E.name(), PlayerSkin.CLASSIC.id(), null, null, false, 0, 0);
@@ -98,7 +105,7 @@ public final class TrainingRun {
         if (finished()) {
             throw new IllegalStateException("Episode finished. Reset before stepping again.");
         }
-        if (course != TrainingCourse.MIXED_ACTIONS && (action == Action.JUMP || action == Action.SLIDE)) {
+        if (!fiveActions && (action == Action.JUMP || action == Action.SLIDE)) {
             throw new IllegalArgumentException("This course only accepts actions 0, 1, and 2.");
         }
         double startZ = session.player().getZ();
@@ -119,13 +126,13 @@ public final class TrainingRun {
     }
 
     private boolean finished() {
-        return died || session.ticks() >= course.tickLimit();
+        return died || session.ticks() >= tickLimit;
     }
 
     private Result result(double reward) {
         Player player = session.player();
         return new Result(observe(), reward, died, !died && finished(), session.ticks(), player.getZ(),
-                player.verticalActions());
+                player.verticalActions(), died ? session.lastCollisionType() : null);
     }
 
     private Observation observe() {
@@ -135,10 +142,9 @@ public final class TrainingRun {
         while (firstUpcoming < obstacles.size() && passed(obstacles.get(firstUpcoming), playerRear)) {
             firstUpcoming++;
         }
-        boolean mixed = course == TrainingCourse.MIXED_ACTIONS;
         List<Double> distances = new ArrayList<>(List.of(
                 OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS));
-        List<String> types = mixed ? new ArrayList<>(List.of("NONE", "NONE", "NONE")) : List.of();
+        List<String> types = fiveActions ? new ArrayList<>(List.of("NONE", "NONE", "NONE")) : List.of();
         for (int i = firstUpcoming; i < obstacles.size(); i++) {
             EntitySpec obstacle = obstacles.get(i);
             double distance = Math.max(0.0, obstacle.relZ - halfDepth(obstacle.type) - playerFront);
@@ -148,7 +154,7 @@ public final class TrainingRun {
             int laneIndex = obstacle.lane - Config.MIN_LANE;
             if (distance < distances.get(laneIndex)) {
                 distances.set(laneIndex, distance);
-                if (mixed) {
+                if (fiveActions) {
                     types.set(laneIndex, obstacle.type.name());
                 }
             }

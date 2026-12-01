@@ -156,6 +156,32 @@ python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-75000/7500
 python3 ai/runner.py --view ai/artifacts/final-action-efficiency/test-75000/75000-dqn.replay.json
 ```
 
+## 泛化与稳健性评估
+
+固定原 DQN 和上一节最终 DQN 的权重、模型输入和动作决策。使用种子 76000–76099 比较两份模型和规则策略在 `MIXED_ACTIONS` 的 120 秒表现。跨赛道测试用种子 77000–77099 的 `LANE_BLOCKS` 和 78000–78099 的 `LANE_WEAVE`，每局 30 秒，比较同一最终 DQN 与规则策略。
+
+`--duration-seconds` 设置局长，真实赛道默认 30 秒。跨赛道用 `--five-actions` 为两种策略启用五动作接口和带障碍类型的观察，赛道生成和物理保持不变。每分钟动作数用同一策略所有回合的动作总数除以实际存活分钟数，提前撞车的回合按实际模拟步数计时。动作总数仍为生效换道加跳跃、滑铲指令。
+
+| 赛道与局长 | 策略 | 跑满 | 平均距离（米） | 动作每分钟 |
+| --- | --- | ---: | ---: | ---: |
+| MIXED_ACTIONS · 120 秒 | 规则 | 100/100 | 3750.12 | 57.06 |
+| MIXED_ACTIONS · 120 秒 | 原 DQN | 97/100 | 3648.85 | 182.88 |
+| MIXED_ACTIONS · 120 秒 | 最终 DQN | 20/100 | 2533.34 | 79.86 |
+| LANE_BLOCKS · 30 秒 | 规则 | 100/100 | 712.56 | 26.60 |
+| LANE_BLOCKS · 30 秒 | 最终 DQN | 33/100 | 404.63 | 135.59 |
+| LANE_WEAVE · 30 秒 | 规则 | 100/100 | 712.56 | 66.32 |
+| LANE_WEAVE · 30 秒 | 最终 DQN | 100/100 | 712.56 | 204.42 |
+
+逐局记录、碰撞类型和总表存放在 `ai/artifacts/generalization/`。最终 DQN 的 80 次长局失败都撞到滑铲障碍，67 次 `LANE_BLOCKS` 失败都撞到封道障碍。
+
+- `76000` 在 66.60 秒、1881.13 米时撞到高横杆。碰撞时角色处于站立状态。
+- `77000` 在 1.10 秒、22.15 米时撞到中央封道障碍。碰撞时角色仍在中央车道范围内。
+
+```bash
+python3 ai/runner.py --view ai/artifacts/generalization/mixed-120s/76000-dqn-failure.replay.json
+python3 ai/runner.py --view ai/artifacts/generalization/lane-blocks-30s/77000-dqn-failure.replay.json
+```
+
 ## 训练接口
 
 `dqn.py` 与基线共用 `runner.py` 的 `Runner.reset(seed)` 和 `Runner.step(action)`。每个 `Runner` 拥有自己的 Java 进程，同一进程顺序运行不同回合。

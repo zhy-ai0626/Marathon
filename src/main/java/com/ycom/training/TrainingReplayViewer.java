@@ -46,7 +46,8 @@ public final class TrainingReplayViewer extends Application {
     public void start(Stage stage) throws Exception {
         replay = ReplayCodec.fromJson(Files.readString(Path.of(getParameters().getRaw().getFirst())));
         course = replay == null ? null : TrainingCourse.fromReplayMode(replay.header().mode());
-        if (course == null || replay.header().durationTicks() <= 0 || replay.header().durationTicks() > course.tickLimit()) {
+        if (course == null || replay.header().durationTicks() <= 0
+                || replay.header().durationTicks() > Replay.MAX_DURATION_TICKS) {
             throw new IllegalArgumentException("Expected a completed Marathon Runner AI training replay.");
         }
 
@@ -87,7 +88,9 @@ public final class TrainingReplayViewer extends Application {
         lastFrame = 0;
         elapsed = 0;
         jumpCommands = slideCommands = 0;
-        session = course.newSession(replay.header().seed(), true, () -> died = true);
+        var header = replay.header();
+        session = course.newSession(header.seed(), Math.max(course.tickLimit(), header.durationTicks()),
+                true, () -> died = true);
         input = new ScriptedInput(replay.events());
         showTitle(stage, runningTitle());
         render();

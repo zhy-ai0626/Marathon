@@ -11,11 +11,13 @@ import com.ycom.util.Json;
 import org.junit.jupiter.api.Test;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 
 import static com.ycom.training.TrainingCourse.MIXED_ACTIONS;
@@ -65,6 +67,7 @@ class TrainingMixedActionsTest {
                 result = run.step(KEEP);
             }
             assertTrue(result.terminated());
+            assertEquals(type == EntityType.JUMP_OBSTACLE ? "JUMP" : "SLIDE", result.collisionType());
             assertEquals(type.name(), result.observation().obstacleTypes().get(1));
             assertEquals(0.0, result.observation().obstacleDistances().get(1));
         }
@@ -146,17 +149,14 @@ class TrainingMixedActionsTest {
 
     @Test
     void wireKeepsLaneOnlyObservationsAndAcceptsMixedJumpAndSlide() throws Exception {
-        String commands = """
+        var replies = wireReplies("""
                 {"command":"reset","seed":"61000","course":"LANE_WEAVE"}
                 {"command":"step","action":3}
                 {"command":"reset","seed":"61000","course":"MIXED_ACTIONS"}
                 {"command":"step","action":3}
                 {"command":"reset","seed":"61000","course":"MIXED_ACTIONS"}
                 {"command":"step","action":4}
-                """;
-        var output = new StringWriter();
-        TrainingServer.serve(new BufferedReader(new StringReader(commands)), new PrintWriter(output));
-        var replies = output.toString().lines().map(Json::parseObject).toList();
+                """);
         assertFalse(Json.getObject(replies.getFirst(), "observation").containsKey("obstacleTypes"));
         assertFalse(replies.getFirst().containsKey("verticalActions"));
         assertTrue(replies.get(1).containsKey("error"));
@@ -172,6 +172,87 @@ class TrainingMixedActionsTest {
         assertEquals(1, Json.getInt(Json.getObject(replies.get(5), "verticalActions"), "slideStarts", -1));
     }
 
+    @Test
+    void wireAcceptsOnlyWholeSecondsWithinTheReplayLimit() throws IOException {
+        var replies = wireReplies("""
+                {"command":"reset","seed":"61000","course":"SINGLE_GATE","durationSeconds":0}
+                {"command":"reset","seed":"61000","course":"SINGLE_GATE","durationSeconds":1.5}
+                {"command":"reset","seed":"61000","course":"SINGLE_GATE","durationSeconds":601}
+                {"command":"reset","seed":"61000","course":"SINGLE_GATE","durationSeconds":"30"}
+                {"command":"reset","seed":"61000","course":"SINGLE_GATE","durationSeconds":600}
+                {"command":"reset","seed":"61000","course":"SINGLE_GATE","durationSeconds":1}
+                {"command":"step","action":2}
+                """ + "{\"command\":\"step\",\"action\":0}\n".repeat(9));
+        assertTrue(replies.subList(0, 4).stream().allMatch(reply -> reply.containsKey("error")));
+        assertFalse(replies.get(4).containsKey("error"));
+        assertFalse(Json.getBool(replies.get(replies.size() - 2), "truncated", true));
+        assertTrue(Json.getBool(replies.getLast(), "truncated", false));
+        assertFalse(Json.getBool(replies.getLast(), "terminated", true));
+        assertEquals(60, Json.getInt(replies.getLast(), "physicsTicks", -1));
+    }
+
+    @Test
+    void transferModeAddsFiveActionObservationsWithoutChangingLaneCourses() throws IOException {
+        for (TrainingCourse course : List.of(TrainingCourse.LANE_BLOCKS, TrainingCourse.LANE_WEAVE)) {
+            assertEquals(1800, course.tickLimit());
+            var replies = wireReplies("""
+                    {"command":"reset","seed":"61000","course":"%s"}
+                    {"command":"step","action":3}
+                    {"command":"reset","seed":"61000","course":"%s","fiveActions":true}
+                    {"command":"step","action":3}
+                    {"command":"reset","seed":"61000","course":"%s","fiveActions":true}
+                    {"command":"step","action":4}
+                    """.formatted(course.name(), course.name(), course.name()));
+            var defaultObservation = Json.getObject(replies.getFirst(), "observation");
+            var transferObservation = Json.getObject(replies.get(2), "observation");
+            assertFalse(defaultObservation.containsKey("obstacleTypes"));
+            assertTrue(replies.get(1).containsKey("error"));
+            assertEquals(defaultObservation.get("obstacleDistances"), transferObservation.get("obstacleDistances"));
+            var types = Json.getList(transferObservation, "obstacleTypes");
+            assertEquals(3, types.size());
+            assertTrue(types.contains("LANE_BLOCK"));
+            assertTrue(types.stream().allMatch(type -> type.equals("LANE_BLOCK") || type.equals("NONE")));
+            assertTrue(Json.getDouble(Json.getObject(replies.get(3), "observation"), "y", 0.0) > 0.0);
+            assertEquals(1, Json.getInt(Json.getObject(replies.get(3), "verticalActions"), "jumpStarts", -1));
+            assertTrue(Json.getBool(Json.getObject(replies.get(5), "observation"), "sliding", false));
+            assertEquals(1, Json.getInt(Json.getObject(replies.get(5), "verticalActions"), "slideStarts", -1));
+        }
+    }
+
+    @Test
+    void wireReportsTheCollisionReasonFromTheGame() throws IOException {
+        var replies = wireReplies("""
+                {"command":"reset","seed":"61000","course":"SINGLE_GATE"}
+                """ + "{\"command\":\"step\",\"action\":0}\n".repeat(20));
+        assertFalse(replies.getFirst().containsKey("collisionType"));
+        var collision = replies.stream().filter(reply -> Json.getBool(reply, "terminated", false)).findFirst().orElseThrow();
+        assertEquals("CHANGE_LANE", Json.getString(collision, "collisionType", ""));
+        assertFalse(Json.getBool(collision, "truncated", true));
+    }
+
+    @Test
+    void longCourseRetainsItsSeededPrefixAndReplaysPastThirtySeconds() {
+        long seed = 61_000;
+        int tickLimit = 7200;
+        List<Gate> defaultGates = gates(seed);
+        List<Gate> longGates = gates(MIXED_ACTIONS.obstacles(seed, tickLimit));
+        assertEquals(defaultGates, longGates.subList(0, defaultGates.size()));
+        assertTrue(longGates.size() > defaultGates.size());
+
+        TrainingRun run = new TrainingRun(MIXED_ACTIONS, seed, tickLimit, false);
+        TrainingRun.Result completed = complete(run, longGates);
+        assertTrue(completed.truncated(), "collided at %.2f m".formatted(completed.distanceMeters()));
+        assertEquals(tickLimit, completed.physicsTicks());
+        assertTrue(completed.distanceMeters() > defaultGates.getLast().z());
+
+        Replay replay = ReplayCodec.fromJson(ReplayCodec.toJson(run.replay()));
+        ReplayPlayer.Result playback = ReplayPlayer.simulate(replay);
+        assertEquals(tickLimit, playback.ticksSimulated());
+        assertEquals(replay.header().finalScore(), playback.finalScore());
+        assertEquals(replay.header().finalDistance(), playback.finalDistance());
+        assertEquals(completed.distanceMeters(), playback.trace().at(tickLimit - 1).z());
+    }
+
     private static long firstGateSeed(EntityType type) {
         for (long seed = 61_000; seed < 61_020; seed++) {
             if (gates(seed).getFirst().type() == type) {
@@ -182,9 +263,12 @@ class TrainingMixedActionsTest {
     }
 
     private static List<Gate> gates(long seed) {
+        return gates(MIXED_ACTIONS.obstacles(seed));
+    }
+
+    private static List<Gate> gates(List<EntitySpec> obstacles) {
         var byPosition = new TreeMap<Double, List<EntitySpec>>();
-        MIXED_ACTIONS.obstacles(seed).forEach(spec ->
-                byPosition.computeIfAbsent(spec.relZ, z -> new ArrayList<>()).add(spec));
+        obstacles.forEach(spec -> byPosition.computeIfAbsent(spec.relZ, z -> new ArrayList<>()).add(spec));
         List<Gate> gates = new ArrayList<>();
         byPosition.forEach((z, row) -> {
             EntityType type = row.getFirst().type;
@@ -192,6 +276,12 @@ class TrainingMixedActionsTest {
             gates.add(new Gate(z, type, openLane));
         });
         return gates;
+    }
+
+    private static List<Map<String, Object>> wireReplies(String commands) throws IOException {
+        var output = new StringWriter();
+        TrainingServer.serve(new BufferedReader(new StringReader(commands)), new PrintWriter(output));
+        return output.toString().lines().map(Json::parseObject).toList();
     }
 
     private static TrainingRun.Result complete(TrainingRun run, List<Gate> gates) {

@@ -1,5 +1,7 @@
 package com.ycom.training;
 
+import com.ycom.core.Config;
+import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayCodec;
 import com.ycom.util.Json;
 
@@ -13,6 +15,9 @@ import java.util.Map;
 
 /** Line-delimited JSON bridge for a Python environment. One command produces one reply. */
 public final class TrainingServer {
+    private static final int TICKS_PER_SECOND = (int) Math.round(1.0 / Config.FIXED_TIMESTEP_SECONDS);
+    private static final int MAX_DURATION_SECONDS = Replay.MAX_DURATION_TICKS / TICKS_PER_SECOND;
+
     private TrainingRun run;
 
     public static void main(String[] args) throws IOException {
@@ -50,8 +55,24 @@ public final class TrainingServer {
     private Map<String, Object> reset(Map<String, Object> request) {
         String seed = Json.getString(request, "seed", "");
         TrainingCourse course = TrainingCourse.valueOf(Json.getString(request, "course", "LANE_BLOCKS"));
-        run = new TrainingRun(course, Long.parseLong(seed));
+        Object fiveActions = request.getOrDefault("fiveActions", false);
+        if (!(fiveActions instanceof Boolean enableFiveActions)) {
+            throw new IllegalArgumentException("fiveActions must be a boolean.");
+        }
+        run = new TrainingRun(course, Long.parseLong(seed), tickLimit(request, course), enableFiveActions);
         return encode(run.initialState());
+    }
+
+    private static int tickLimit(Map<String, Object> request, TrainingCourse course) {
+        if (!request.containsKey("durationSeconds")) {
+            return course.tickLimit();
+        }
+        if (!(request.get("durationSeconds") instanceof Number seconds) || seconds.doubleValue() != seconds.intValue()
+                || seconds.intValue() < 1 || seconds.intValue() > MAX_DURATION_SECONDS) {
+            throw new IllegalArgumentException("durationSeconds must be an integer from 1 through "
+                    + MAX_DURATION_SECONDS + ".");
+        }
+        return seconds.intValue() * TICKS_PER_SECOND;
     }
 
     private TrainingRun activeRun() {
@@ -89,6 +110,9 @@ public final class TrainingServer {
         reply.put("truncated", result.truncated());
         reply.put("physicsTicks", result.physicsTicks());
         reply.put("distanceMeters", result.distanceMeters());
+        if (result.collisionType() != null) {
+            reply.put("collisionType", result.collisionType());
+        }
         if (!obs.obstacleTypes().isEmpty()) {
             observation.put("y", obs.y());
             observation.put("sliding", obs.sliding());
