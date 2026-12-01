@@ -20,6 +20,8 @@ public class SpawnSystem {
     private final GameWorld world;
     private final SceneScheduler scheduler;
     private final Random rand;
+    private final List<EntitySpec> fixedObstacles;
+    private int nextObstacle;
     private double nextSpawnZ = Config.INITIAL_SPAWN_Z;
 
     public SpawnSystem(GameWorld world, Config.Difficulty difficulty) {
@@ -32,13 +34,22 @@ public class SpawnSystem {
      * exact same course.
      */
     public SpawnSystem(GameWorld world, Config.Difficulty difficulty, Random rand) {
+        this(world, difficulty, rand, null);
+    }
+
+    SpawnSystem(GameWorld world, Config.Difficulty difficulty, Random rand, List<EntitySpec> fixedObstacles) {
         this.world = world;
         this.rand = rand;
+        this.fixedObstacles = fixedObstacles == null ? null : List.copyOf(fixedObstacles);
         Config.Difficulty diff = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
-        this.scheduler = new SceneScheduler(diff, rand);
+        this.scheduler = fixedObstacles == null ? new SceneScheduler(diff, rand) : null;
     }
 
     public void update(double playerZ) {
+        if (fixedObstacles != null) {
+            spawnFixedObstacles(playerZ + Config.SPAWN_LOOKAHEAD);
+            return;
+        }
         while (playerZ + Config.SPAWN_LOOKAHEAD > nextSpawnZ) {
             Chunk c = scheduler.next(TimeManager.getElapsedTime());
             spawnChunk(c, nextSpawnZ);
@@ -47,6 +58,12 @@ public class SpawnSystem {
     }
 
     private final EntityFactory entityFactory = new EntityFactory();
+
+    private void spawnFixedObstacles(double limitZ) {
+        while (nextObstacle < fixedObstacles.size() && fixedObstacles.get(nextObstacle).relZ < limitZ) {
+            entityFactory.createAndAddToWorld(fixedObstacles.get(nextObstacle++), 0.0, 0, false, world);
+        }
+    }
 
     private void spawnChunk(Chunk c, double baseZ) {
         int[] resolved = resolveLaneTransform(c);

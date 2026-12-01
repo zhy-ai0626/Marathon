@@ -1,0 +1,171 @@
+package com.ycom.training;
+
+import com.ycom.core.Config;
+import com.ycom.replay.Replay;
+import com.ycom.replay.ReplayCodec;
+import com.ycom.replay.ReplayPlayer;
+import com.ycom.system.EntitySpec;
+import com.ycom.system.EntityType;
+import com.ycom.util.Json;
+import org.junit.jupiter.api.Test;
+
+import java.io.BufferedReader;
+import java.io.PrintWriter;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeMap;
+
+import static com.ycom.training.TrainingCourse.MIXED_ACTIONS;
+import static com.ycom.training.TrainingRun.Action.JUMP;
+import static com.ycom.training.TrainingRun.Action.KEEP;
+import static com.ycom.training.TrainingRun.Action.LEFT;
+import static com.ycom.training.TrainingRun.Action.RIGHT;
+import static com.ycom.training.TrainingRun.Action.SLIDE;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class TrainingMixedActionsTest {
+    private record Gate(double z, EntityType type, int openLane) {
+        double clearance() {
+            double depth = switch (type) {
+                case LANE_BLOCK -> Config.LANE_BLOCK_DEPTH;
+                case JUMP_OBSTACLE -> Config.JUMP_OBSTACLE_DEPTH;
+                case SLIDE_OBSTACLE -> Config.SLIDE_OBSTACLE_DEPTH;
+                default -> throw new IllegalStateException("Unexpected gate type " + type);
+            };
+            return (depth + Config.PLAYER_DEPTH) / 2.0;
+        }
+    }
+
+    @Test
+    void mixedCourseIsSeededAndIncludesEveryGateType() {
+        assertEquals(gates(61_000), gates(61_000));
+        assertNotEquals(gates(61_000), gates(61_001));
+        assertEquals(3, gates(61_000).stream().limit(4).map(Gate::type).distinct().count());
+    }
+
+    @Test
+    void verticalGatesReportRealHitboxDistanceAndStandingStillCollides() {
+        for (EntityType type : List.of(EntityType.JUMP_OBSTACLE, EntityType.SLIDE_OBSTACLE)) {
+            long seed = firstGateSeed(type);
+            Gate first = gates(seed).getFirst();
+            TrainingRun run = new TrainingRun(MIXED_ACTIONS, seed);
+            var initial = run.initialState().observation();
+            assertEquals(List.of(type.name(), type.name(), type.name()), initial.obstacleTypes());
+            assertEquals(first.z() - first.clearance(), initial.obstacleDistances().get(1), 1e-9);
+            assertEquals(0.0, initial.y());
+            assertFalse(initial.sliding());
+            var result = run.initialState();
+            while (!result.terminated() && !result.truncated()) {
+                result = run.step(KEEP);
+            }
+            assertTrue(result.terminated());
+            assertEquals(type.name(), result.observation().obstacleTypes().get(1));
+            assertEquals(0.0, result.observation().obstacleDistances().get(1));
+        }
+    }
+
+    @Test
+    void oneJumpCannotClearTheOverheadPairAtAnyApproachDecision() {
+        long seed = firstGateSeed(EntityType.SLIDE_OBSTACLE);
+        Gate second = gates(seed).get(1);
+        double endOfPair = second.z() + second.clearance();
+        for (int jumpAt = 0; jumpAt < 20; jumpAt++) {
+            TrainingRun run = new TrainingRun(MIXED_ACTIONS, seed);
+            var result = run.initialState();
+            for (int decision = 0; !result.terminated() && result.distanceMeters() <= endOfPair; decision++) {
+                result = run.step(decision == jumpAt ? JUMP : KEEP);
+            }
+            assertTrue(result.terminated(), "one jump cleared both bars at decision " + jumpAt);
+        }
+    }
+
+    @Test
+    void knownRouteClearsRealPhysicsAndReplaysVerticalInputs() {
+        for (long first : new long[]{61_000, 71_000}) {
+            for (long seed = first; seed < first + 20; seed++) {
+                TrainingRun run = new TrainingRun(MIXED_ACTIONS, seed);
+                TrainingRun.Result result = complete(run, gates(seed));
+                assertTrue(result.truncated(), "seed %d collided at %.2f m".formatted(seed, result.distanceMeters()));
+                assertEquals(MIXED_ACTIONS.tickLimit(), result.physicsTicks());
+                if (seed == first) {
+                    var replay = ReplayCodec.fromJson(ReplayCodec.toJson(run.replay()));
+                    assertEquals(MIXED_ACTIONS.replayMode(), replay.header().mode());
+                    assertTrue(replay.events().stream().anyMatch(event -> event.action() == Replay.Action.JUMP));
+                    assertTrue(replay.events().stream().anyMatch(event -> event.action() == Replay.Action.SLIDE));
+                    var playback = ReplayPlayer.simulate(replay);
+                    assertEquals(result.physicsTicks(), playback.ticksSimulated());
+                    assertEquals(result.distanceMeters(), playback.trace().at(playback.ticksSimulated() - 1).z());
+                }
+            }
+        }
+    }
+
+    @Test
+    void wireKeepsLaneOnlyObservationsAndAcceptsMixedJumpAndSlide() throws Exception {
+        String commands = """
+                {"command":"reset","seed":"61000","course":"LANE_WEAVE"}
+                {"command":"step","action":3}
+                {"command":"reset","seed":"61000","course":"MIXED_ACTIONS"}
+                {"command":"step","action":3}
+                {"command":"reset","seed":"61000","course":"MIXED_ACTIONS"}
+                {"command":"step","action":4}
+                """;
+        var output = new StringWriter();
+        TrainingServer.serve(new BufferedReader(new StringReader(commands)), new PrintWriter(output));
+        var replies = output.toString().lines().map(Json::parseObject).toList();
+        assertFalse(Json.getObject(replies.getFirst(), "observation").containsKey("obstacleTypes"));
+        assertTrue(replies.get(1).containsKey("error"));
+        assertTrue(Json.getObject(replies.get(2), "observation").containsKey("obstacleTypes"));
+        assertTrue(Json.getDouble(Json.getObject(replies.get(3), "observation"), "y", 0.0) > 0.0);
+        assertTrue(Json.getBool(Json.getObject(replies.get(5), "observation"), "sliding", false));
+    }
+
+    private static long firstGateSeed(EntityType type) {
+        for (long seed = 61_000; seed < 61_020; seed++) {
+            if (gates(seed).getFirst().type() == type) {
+                return seed;
+            }
+        }
+        throw new AssertionError("No test seed starts at " + type);
+    }
+
+    private static List<Gate> gates(long seed) {
+        var byPosition = new TreeMap<Double, List<EntitySpec>>();
+        MIXED_ACTIONS.obstacles(seed).forEach(spec ->
+                byPosition.computeIfAbsent(spec.relZ, z -> new ArrayList<>()).add(spec));
+        List<Gate> gates = new ArrayList<>();
+        byPosition.forEach((z, row) -> {
+            EntityType type = row.getFirst().type;
+            int openLane = type == EntityType.LANE_BLOCK ? -row.getFirst().lane - row.getLast().lane : 0;
+            gates.add(new Gate(z, type, openLane));
+        });
+        return gates;
+    }
+
+    private static TrainingRun.Result complete(TrainingRun run, List<Gate> gates) {
+        int gateIndex = 0;
+        TrainingRun.Result result = run.initialState();
+        while (!result.terminated() && !result.truncated()) {
+            while (result.distanceMeters() >= gates.get(gateIndex).z() + gates.get(gateIndex).clearance()) {
+                gateIndex++;
+            }
+            Gate gate = gates.get(gateIndex);
+            double gap = gate.z() - gate.clearance() - result.distanceMeters();
+            var observation = result.observation();
+            int lane = observation.lane();
+            var action = switch (gate.type()) {
+                case LANE_BLOCK -> gate.openLane() < lane ? LEFT : gate.openLane() > lane ? RIGHT : KEEP;
+                case JUMP_OBSTACLE -> gap <= 6.0 && observation.y() == 0.0 ? JUMP : KEEP;
+                case SLIDE_OBSTACLE -> gap <= 4.4 && !observation.sliding() ? SLIDE : KEEP;
+                default -> throw new IllegalStateException("Unexpected gate " + gate);
+            };
+            result = run.step(action);
+        }
+        return result;
+    }
+}

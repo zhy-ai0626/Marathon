@@ -5,6 +5,7 @@ import com.ycom.core.GameMode;
 import com.ycom.entity.Player;
 import com.ycom.resource.AudioManager;
 import com.ycom.system.GameSession;
+import com.ycom.training.TrainingCourse;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,7 +29,17 @@ public final class ReplayPlayer {
     /** Outcome of a full offline re-simulation. */
     public record Result(GhostTrace trace, int finalScore, int finalDistance, int ticksSimulated) {}
 
-    private ReplayPlayer() {}
+    private Replay cachedReplay;
+    private GhostTrace cachedTrace;
+
+    /** Reuses the last simulated trace, including when the replay was reloaded from disk. */
+    public GhostTrace traceFor(Replay replay) {
+        if (!replay.equals(cachedReplay)) {
+            cachedTrace = simulate(replay).trace();
+            cachedReplay = replay;
+        }
+        return cachedTrace;
+    }
 
     public static Result simulate(Replay replay) {
         ReplayHeader h = replay.header();
@@ -46,8 +57,11 @@ public final class ReplayPlayer {
         AtomicBoolean died = new AtomicBoolean(false);
         AudioManager.setSfxMuted(true);
         try {
-            GameSession sim = new GameSession(parseDifficulty(h.difficulty()), parseMode(h.mode()), h.seed(),
-                    h.startingCoins(), h.startingCapsules(), h.headStart(), () -> died.set(true), true);
+            TrainingCourse trainingCourse = TrainingCourse.fromReplayMode(h.mode());
+            GameSession sim = trainingCourse == null
+                    ? new GameSession(parseDifficulty(h.difficulty()), parseMode(h.mode()), h.seed(),
+                            h.startingCoins(), h.startingCapsules(), h.headStart(), () -> died.set(true), true)
+                    : trainingCourse.newSession(h.seed(), false, () -> died.set(true));
             int t = 0;
             for (; t < limit; t++) {
                 Replay.Action revive = revives.get(t);

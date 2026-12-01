@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DailySeedTest {
@@ -48,5 +49,17 @@ class DailySeedTest {
         long seed = DailySeed.today();
         LocalDate after = DailySeed.todayUtc();
         assertTrue(seed == DailySeed.forDate(before) || seed == DailySeed.forDate(after));
+    }
+
+    @Test
+    void recordedChallengeKeepsItsOriginalDateAndRejectsIncompatibleCourses() {
+        var original = DailySeed.challengeFor(LocalDate.of(2026, 11, 30));
+        var followingDay = DailySeed.challengeFor(original.date().plusDays(1));
+        assertEquals(original, DailySeed.recordedChallenge(
+                original.date().toString(), original.rulesVersion(), original.seed()));
+        assertNull(DailySeed.recordedChallenge(
+                followingDay.date().toString(), original.rulesVersion(), original.seed()));
+        assertNull(DailySeed.recordedChallenge(original.date().toString(), "old-rules", original.seed()));
+        assertNull(DailySeed.recordedChallenge("invalid", original.rulesVersion(), original.seed()));
     }
 }

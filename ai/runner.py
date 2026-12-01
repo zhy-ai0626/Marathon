@@ -1,0 +1,271 @@
+"""Start the Java training environment and compare runner policies."""
+
+import argparse
+import csv
+import json
+import os
+import random
+import statistics
+import subprocess
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent.parent
+KEEP, LEFT, RIGHT, JUMP, SLIDE = range(5)
+BASELINE_SEED_START = 10_000
+TEST_SEED_START = 30_000
+WEAVE_TEST_SEED_START = 52_000
+MIXED_TEST_SEED_START = 72_000
+COURSES = ("LANE_BLOCKS", "LANE_WEAVE", "MIXED_ACTIONS")
+
+
+def java_command(main_class="com.ycom.training.TrainingServer"):
+    classpath_file = ROOT / "target" / "runner-ai-classpath.txt"
+    wrapper = "mvnw.cmd" if os.name == "nt" else "mvnw"
+    subprocess.run(
+        [
+            str(ROOT / wrapper), "-q", "-DskipTests", "compile",
+            "org.apache.maven.plugins:maven-dependency-plugin:3.7.1:build-classpath",
+            f"-Dmdep.outputFile={classpath_file}",
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+    java_name = "java.exe" if os.name == "nt" else "java"
+    java_home = os.environ.get("JAVA_HOME")
+    java = str(Path(java_home) / "bin" / java_name) if java_home else java_name
+    classpath = os.pathsep.join((str(ROOT / "target" / "classes"), classpath_file.read_text().strip()))
+    return [java, "--enable-native-access=ALL-UNNAMED", "-cp", classpath, main_class]
+
+
+class Runner:
+    def __init__(self, command):
+        self.process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", cwd=ROOT
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        finally:
+            self.process.stdout.close()
+
+    def _request(self, command, **fields):
+        self.process.stdin.write(json.dumps({"command": command, **fields}) + "\n")
+        self.process.stdin.flush()
+        line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError("Java training process closed its output.")
+        response = json.loads(line)
+        if "error" in response:
+            raise ValueError(response["error"])
+        return response
+
+    def reset(self, seed, course="LANE_BLOCKS"):
+        return self._request("reset", seed=str(seed), course=course)
+
+    def step(self, action):
+        return self._request("step", action=action)
+
+    def replay(self):
+        return self._request("replay")["replay"]
+
+
+def rule_action(observation):
+    distances = observation["obstacleDistances"]
+    current = observation["lane"] + 1
+    speed = observation["speed"]
+    lane_center = observation["lane"] * 4.0
+    remaining_lane_widths = abs(lane_center - observation["x"]) / 4.0
+    if distances[current] > speed * (0.55 + 0.10 * remaining_lane_widths):
+        return KEEP
+
+    targets = sorted(range(3), key=lambda lane: (-distances[lane], abs(lane - current)))
+    for target in targets:
+        turns = abs(target - current)
+        if turns == 0 or distances[target] <= speed * (0.25 + 0.12 * turns):
+            continue
+        if turns == 2 and distances[1] <= speed * 0.25:
+            continue
+        return LEFT if target < current else RIGHT
+    return KEEP
+
+
+def mixed_rule_action(observation):
+    lane_index = observation["lane"] + 1
+    obstacle_type = observation["obstacleTypes"][lane_index]
+    gap = observation["obstacleDistances"][lane_index]
+    if obstacle_type in ("JUMP_OBSTACLE", "SLIDE_OBSTACLE"):
+        if gap <= 0 or observation["y"] > 1e-6 or observation["sliding"]:
+            return KEEP
+        if obstacle_type == "JUMP_OBSTACLE":
+            # Ground clearance takes time, so jump before reaching the barrier.
+            return JUMP if gap <= 6.0 else KEEP
+        # A late slide has enough duration left to clear the second overhead barrier.
+        return SLIDE if gap <= 4.4 else KEEP
+    return rule_action(observation)
+
+
+def run_episode(runner, seed, policy, course="LANE_BLOCKS"):
+    result = runner.reset(seed, course)
+    lane_changes = ignored_edge_actions = 0
+    jump_actions = slide_actions = 0
+    while not result["terminated"] and not result["truncated"]:
+        observation = result["observation"]
+        lane = observation["lane"]
+        action = policy(observation)
+        result = runner.step(action)
+        jump_actions += action == JUMP
+        slide_actions += action == SLIDE
+        changed_lanes = result["observation"]["lane"] != lane
+        lane_changes += changed_lanes
+        ignored_edge_actions += not changed_lanes and (
+            (lane == -1 and action == LEFT) or (lane == 1 and action == RIGHT)
+        )
+    return {**result, "lane_changes": lane_changes, "ignored_edge_actions": ignored_edge_actions,
+            "jump_actions": jump_actions, "slide_actions": slide_actions}
+
+
+def benchmark(episodes, seed_start, output, dqn_policy=None, *, course="LANE_BLOCKS",
+              reference_policy=None, replay_seed=None):
+    output.mkdir(parents=True, exist_ok=True)
+    replay_seed = seed_start if replay_seed is None else replay_seed
+    mixed_actions = course == "MIXED_ACTIONS"
+    fixed_policies = {"rule": mixed_rule_action if mixed_actions else rule_action}
+    random_action_count = 5 if mixed_actions else 3
+    if reference_policy is not None:
+        fixed_policies["dqn_reference"] = reference_policy
+    if dqn_policy is not None:
+        fixed_policies["dqn"] = dqn_policy
+    results = {name: [] for name in ("random", *fixed_policies)}
+    columns = ("seed", "policy", "distance_m", "physics_ticks", "outcome",
+               "lane_changes", "ignored_edge_actions", "course", "jump_actions", "slide_actions")
+    with Runner(java_command()) as runner, (output / "results.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=columns)
+        writer.writeheader()
+        for seed in range(seed_start, seed_start + episodes):
+            rng = random.Random(seed ^ 0x52A8)
+            policies = {"random": lambda _: rng.randrange(random_action_count), **fixed_policies}
+            for name, policy in policies.items():
+                result = run_episode(runner, seed, policy, course=course)
+                row = {
+                    "seed": seed,
+                    "policy": name,
+                    "distance_m": round(result["distanceMeters"], 3),
+                    "physics_ticks": result["physicsTicks"],
+                    "outcome": "timeout" if result["truncated"] else "collision",
+                    "lane_changes": result["lane_changes"],
+                    "ignored_edge_actions": result["ignored_edge_actions"],
+                    "course": course,
+                    "jump_actions": result["jump_actions"],
+                    "slide_actions": result["slide_actions"],
+                }
+                results[name].append(row)
+                writer.writerow(row)
+                if seed == replay_seed:
+                    (output / f"{seed}-{name}.replay.json").write_text(runner.replay() + "\n", encoding="utf-8")
+
+    write_summary(episodes, output, results)
+    print(f"Results and paired replay files: {output.resolve()}")
+
+
+def write_summary(episodes, output, results):
+    columns = ("policy", "episodes", "mean_distance_m", "median_distance_m", "timeouts",
+               "mean_lane_changes", "mean_ignored_edge_actions",
+               "lane_changes_per_100_m", "ignored_edge_actions_per_100_m",
+               "mean_jump_actions", "mean_slide_actions")
+    with (output / "summary.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(columns)
+        for name, runs in results.items():
+            distances = [row["distance_m"] for row in runs]
+            mean = statistics.mean(distances)
+            median = statistics.median(distances)
+            timeouts = sum(row["outcome"] == "timeout" for row in runs)
+            mean_changes = statistics.mean(row["lane_changes"] for row in runs)
+            mean_ignored = statistics.mean(row["ignored_edge_actions"] for row in runs)
+            mean_jumps = statistics.mean(row["jump_actions"] for row in runs)
+            mean_slides = statistics.mean(row["slide_actions"] for row in runs)
+            changes_rate = mean_changes * 100 / mean if mean else 0.0
+            ignored_rate = mean_ignored * 100 / mean if mean else 0.0
+            writer.writerow((name, episodes, f"{mean:.3f}", f"{median:.3f}", timeouts,
+                             f"{mean_changes:.3f}", f"{mean_ignored:.3f}",
+                             f"{changes_rate:.3f}", f"{ignored_rate:.3f}",
+                             f"{mean_jumps:.3f}", f"{mean_slides:.3f}"))
+            print(f"{name:13s} mean={mean:7.2f} m  median={median:7.2f} m  timeouts={timeouts}/{episodes}"
+                  f"  mean lane changes={mean_changes:.2f}  mean ignored edge={mean_ignored:.2f}"
+                  f"  mean jumps={mean_jumps:.2f}  mean slides={mean_slides:.2f}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--view", type=Path, metavar="REPLAY")
+    parser.add_argument("--course", choices=COURSES, default="LANE_BLOCKS")
+    parser.add_argument("--model", type=Path, metavar="CHECKPOINT",
+                        help="Include a DQN checkpoint in the comparison.")
+    parser.add_argument("--reference-model", type=Path, metavar="CHECKPOINT",
+                        help="Include a reference checkpoint as the dqn_reference policy.")
+    parser.add_argument("--episodes", type=int, default=100)
+    parser.add_argument("--seed-start", type=int,
+                        help="Override the first seed (72000 for MIXED_ACTIONS, 52000 for LANE_WEAVE,"
+                        " 30000 for LANE_BLOCKS model evaluation).")
+    parser.add_argument("--replay-seed", type=int,
+                        help="Save the paired replays for this seed instead of the first evaluated seed.")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if args.view is not None:
+        subprocess.run(
+            [*java_command("Launcher"), "--training-replay", str(args.view.resolve(strict=True))],
+            cwd=ROOT,
+            check=True,
+        )
+        return
+    if args.episodes < 1:
+        parser.error("--episodes must be positive")
+    has_models = args.model is not None or args.reference_model is not None
+    seed_start = args.seed_start
+    if seed_start is None:
+        seed_start = {
+            "MIXED_ACTIONS": MIXED_TEST_SEED_START,
+            "LANE_WEAVE": WEAVE_TEST_SEED_START,
+            "LANE_BLOCKS": TEST_SEED_START if has_models else BASELINE_SEED_START,
+        }[args.course]
+    if not -(2 ** 63) <= seed_start <= seed_start + args.episodes - 1 < 2 ** 63:
+        parser.error("Seeds must fit a signed 64-bit integer")
+    if args.replay_seed is not None and not seed_start <= args.replay_seed < seed_start + args.episodes:
+        parser.error("--replay-seed must be in the evaluated seed range")
+
+    dqn_policy = None
+    reference_policy = None
+    if has_models:
+        for path in (args.model, args.reference_model):
+            if path is not None and not path.is_file():
+                parser.error(f"Model checkpoint does not exist: {path}")
+        from dqn import load_policy
+
+        dqn_policy = load_policy(args.model) if args.model is not None else None
+        reference_policy = load_policy(args.reference_model) if args.reference_model is not None else None
+    if args.course == "MIXED_ACTIONS":
+        default_output = ROOT / "target" / "runner-ai-mixed" / "evaluation"
+    elif args.course == "LANE_WEAVE":
+        default_output = ROOT / "target" / "runner-ai-weave" / "evaluation"
+    elif has_models:
+        default_output = ROOT / "target" / "runner-ai-dqn" / "evaluation"
+    else:
+        default_output = ROOT / "target" / "runner-ai"
+    benchmark(args.episodes, seed_start, args.output or default_output, dqn_policy, course=args.course,
+              reference_policy=reference_policy, replay_seed=args.replay_seed)
+
+
+if __name__ == "__main__":
+    main()

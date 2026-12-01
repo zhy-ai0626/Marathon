@@ -9,6 +9,8 @@ import com.ycom.entity.EntityUpdateContext;
 import com.ycom.event.EventBus;
 import com.ycom.world.GameWorld;
 
+import java.util.List;
+
 /**
  * One run of the game: owns the world and every per-run system.
  *
@@ -34,7 +36,9 @@ public class GameSession {
     private final NearMissDetector nearMissDetector;
     private final GameMode mode;
     private final long seed;
+    private final Runnable onPlayerDied;
     private boolean pendingHeadStart;
+    private boolean pendingPlayerDeath;
     private boolean reviveUsed;
     private int ticks;
 
@@ -53,9 +57,8 @@ public class GameSession {
      *                     derives from it, so equal seeds reproduce the run
      * @param headStart    when true the run opens with a speed boost (a
      *                     consumed HEAD START item from the shop)
-     * @param onPlayerDied invoked (on the physics thread) when a fatal hit is
-     *                     confirmed; the caller decides between offering a
-     *                     revive and ending the run
+     * @param onPlayerDied invoked on the physics thread after the fatal tick
+     *                     has finished; the caller can then offer a revive or end the run
      */
     public GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules, boolean headStart, Runnable onPlayerDied) {
         this(difficulty, mode, seed, startingCoins, startingCapsules, headStart, onPlayerDied, false);
@@ -68,14 +71,29 @@ public class GameSession {
      *                               shared anti-repeat history of live runs
      */
     public GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules, boolean headStart, Runnable onPlayerDied, boolean isolatedMissionHistory) {
+        this(difficulty, mode, seed, startingCoins, startingCapsules, headStart, onPlayerDied,
+                isolatedMissionHistory, null, true);
+    }
+
+    /** Runs a pre-generated obstacle course listed in ascending Z order. */
+    public static GameSession forObstacleCourse(Config.Difficulty difficulty, long seed, List<EntitySpec> obstacles,
+                                                boolean renderSnapshots, Runnable onPlayerDied) {
+        return new GameSession(difficulty, GameMode.ENDLESS, seed, 0, 0, false, onPlayerDied,
+                true, List.copyOf(obstacles), renderSnapshots);
+    }
+
+    private GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules,
+                        boolean headStart, Runnable onPlayerDied, boolean isolatedMissionHistory,
+                        List<EntitySpec> fixedObstacles, boolean renderSnapshots) {
         this.mode = mode == null ? GameMode.TARGET_RUN : mode;
         this.seed = seed;
+        this.onPlayerDied = onPlayerDied;
         RunRng rng = new RunRng(seed);
         TimeManager.reset(difficulty);
         eventBus = new EventBus();
-        world = new GameWorld();
+        world = new GameWorld(renderSnapshots);
         world.setRandom(rng.stream("gameplay"));
-        spawnSystem = new SpawnSystem(world, difficulty, rng.stream("spawn"));
+        spawnSystem = new SpawnSystem(world, difficulty, rng.stream("spawn"), fixedObstacles);
         scoreSystem = new ScoreSystem(eventBus, world.getPlayer());
         effectSystem = new EffectSystem();
         collisionSystem = new CollisionSystem(world, eventBus);
@@ -89,7 +107,7 @@ public class GameSession {
         scoreSystem.setCoins(startingCoins);
         world.getPlayer().setRevivalCount(startingCapsules);
         pendingHeadStart = headStart;
-        RunEventHandlers.register(eventBus, world, particleSystem, effectSystem, onPlayerDied);
+        RunEventHandlers.register(eventBus, world, particleSystem, effectSystem, () -> pendingPlayerDeath = true);
     }
 
     /** Master seed of this run (shown in debug overlay, recorded in replays). */
@@ -130,6 +148,10 @@ public class GameSession {
         particleSystem.update(worldDt, world.getPlayer().getZ());
         missionService.update(world.getPlayer().getZ(), scoreSystem.getScore());
         ticks++;
+        if (pendingPlayerDeath) {
+            pendingPlayerDeath = false;
+            onPlayerDied.run();
+        }
     }
 
     /** The three random missions of this run (immutable list). */

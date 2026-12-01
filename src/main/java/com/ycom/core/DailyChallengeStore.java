@@ -31,6 +31,7 @@ public final class DailyChallengeStore {
 
     public static final int SCHEMA_VERSION = 1;
     private static final String FILE_NAME = "daily_challenge.json";
+    private static final String LEGACY_RULES_VERSION = "rules-v2";
 
     private static DailyChallengeStore shared;
 
@@ -40,7 +41,16 @@ public final class DailyChallengeStore {
 
     /** One finished daily run; the board keeps the best entry per UTC date. */
     public record Entry(String date, long seed, int score, int distance,
-                        int missionsCompleted, boolean reviveUsed, String username) {}
+                        int missionsCompleted, boolean reviveUsed, String username, String rulesVersion) {
+        public Entry(String date, long seed, int score, int distance,
+                     int missionsCompleted, boolean reviveUsed, String username) {
+            this(date, seed, score, distance, missionsCompleted, reviveUsed, username, DailySeed.RULES_VERSION);
+        }
+
+        private boolean matchesCourse(long courseSeed, String courseRules) {
+            return seed == courseSeed && java.util.Objects.equals(rulesVersion, courseRules);
+        }
+    }
 
     public DailyChallengeStore(Path dir) {
         this.file = dir.resolve(FILE_NAME);
@@ -68,6 +78,11 @@ public final class DailyChallengeStore {
         return bestByDate.get(utcDate.toString());
     }
 
+    public synchronized Entry bestFor(DailySeed.Challenge challenge) {
+        Entry entry = bestFor(challenge.date());
+        return entry != null && entry.matchesCourse(challenge.seed(), challenge.rulesVersion()) ? entry : null;
+    }
+
     /** All personal bests, most recent date first (immutable snapshot). */
     public synchronized List<Entry> entries() {
         ensureLoaded();
@@ -84,7 +99,8 @@ public final class DailyChallengeStore {
     public synchronized boolean record(Entry entry) {
         ensureLoaded();
         Entry current = bestByDate.get(entry.date());
-        if (current != null && current.score() >= entry.score()) {
+        if (current != null && current.matchesCourse(entry.seed(), entry.rulesVersion())
+                && current.score() >= entry.score()) {
             return false;
         }
         bestByDate.put(entry.date(), entry);
@@ -123,7 +139,8 @@ public final class DailyChallengeStore {
                         Json.getInt(m, "distance", 0),
                         Json.getInt(m, "missionsCompleted", 0),
                         Json.getBool(m, "reviveUsed", false),
-                        Json.getString(m, "username", "")));
+                        Json.getString(m, "username", ""),
+                        Json.getString(m, "rulesVersion", LEGACY_RULES_VERSION)));
             }
         } catch (IOException | IllegalArgumentException ex) {
             // A corrupt board must never block runs: set it aside, restart empty.
@@ -156,6 +173,7 @@ public final class DailyChallengeStore {
             m.put("missionsCompleted", e.missionsCompleted());
             m.put("reviveUsed", e.reviveUsed());
             m.put("username", e.username());
+            m.put("rulesVersion", e.rulesVersion());
             list.add(m);
         }
         root.put("entries", list);

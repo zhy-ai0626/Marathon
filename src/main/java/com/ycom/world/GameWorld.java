@@ -27,11 +27,17 @@ public class GameWorld {
     private final Player player;
     private final List<GameObject> objects = new ArrayList<>();
     private final List<GameObject> newObjects = new ArrayList<>();
+    private final boolean renderSnapshots;
     private volatile RenderFrame renderFrame;
     private EntityUpdateContext context;
     private java.util.Random gameplayRandom = new java.util.Random();
 
     public GameWorld() {
+        this(true);
+    }
+
+    public GameWorld(boolean renderSnapshots) {
+        this.renderSnapshots = renderSnapshots;
         player = new Player();
         renderFrame = RenderFrame.initial(RenderSnapshot.from(player));
     }
@@ -78,7 +84,9 @@ public class GameWorld {
             }
         }
         objects.removeIf(obj -> !obj.isActive());
-        publishRenderFrame(fixedDt);
+        if (renderSnapshots) {
+            publishRenderFrame(fixedDt);
+        }
     }
 
     private void publishRenderFrame(double fixedDt) {

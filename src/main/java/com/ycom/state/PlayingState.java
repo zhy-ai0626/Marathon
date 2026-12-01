@@ -10,7 +10,15 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import com.ycom.account.PlayerProfile;
 import com.ycom.core.Config;
+import com.ycom.core.DailyChallengeStore;
+import com.ycom.core.DailySeed;
+import com.ycom.core.GameMode;
 import com.ycom.core.TimeManager;
+import com.ycom.replay.GhostTrace;
+import com.ycom.replay.Replay;
+import com.ycom.replay.ReplayPlayer;
+import com.ycom.replay.ReplayRecorder;
+import com.ycom.replay.ReplayStore;
 import com.ycom.system.GameSession;
 import com.ycom.system.InputSystem;
 import com.ycom.system.RenderSystem;
@@ -40,15 +48,16 @@ public class PlayingState implements GameState {
     private GameSession session;
     private RenderSystem renderSystem;
     private Config.Difficulty currentDifficulty = Config.DEFAULT_DIFFICULTY;
-    private com.ycom.core.GameMode currentMode = com.ycom.core.GameMode.TARGET_RUN;
+    private GameMode currentMode = GameMode.TARGET_RUN;
+    private DailySeed.Challenge dailyChallenge;
     private boolean awaitingRevival = false;
     private boolean settled = false;
     private GameResult pendingResult = null;
 
-    private com.ycom.replay.ReplayRecorder recorder;
-    private com.ycom.replay.GhostTrace ghostTrace;
-    private com.ycom.replay.Replay ghostRequest;
-    private volatile com.ycom.replay.Replay lastReplay;
+    private final ReplayPlayer replayPlayer = new ReplayPlayer();
+    private ReplayRecorder recorder;
+    private GhostTrace ghostTrace;
+    private volatile Replay lastReplay;
     private com.ycom.theme.TrackTheme currentTheme = com.ycom.theme.TrackTheme.CLASSIC_UKIYO_E;
 
     // 死亡升天动画（时序逻辑在 DeathSequence，可脱离 JavaFX 测试）
@@ -87,43 +96,45 @@ public class PlayingState implements GameState {
         resetGame(difficulty, currentMode);
     }
 
-    public void resetGame(Config.Difficulty difficulty, com.ycom.core.GameMode mode) {
+    public void resetGame(Config.Difficulty difficulty, GameMode mode) {
+        resetGame(difficulty, mode, null);
+    }
+
+    private void resetGame(Config.Difficulty difficulty, GameMode mode, Replay ghostReplay) {
         currentDifficulty = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
-        currentMode = mode == null ? com.ycom.core.GameMode.TARGET_RUN : mode;
-        com.ycom.replay.Replay ghostReplay = ghostRequest;
-        ghostRequest = null;
-        if (ghostReplay == null && currentMode == com.ycom.core.GameMode.DAILY) {
-            // A ghost only makes sense on the same course: same date + rules + difficulty.
-            ghostReplay = com.ycom.replay.ReplayStore.shared().bestDaily(
-                    com.ycom.core.DailySeed.todayUtc().toString(),
-                    com.ycom.core.DailySeed.RULES_VERSION,
-                    currentDifficulty.name());
+        currentMode = mode == null ? GameMode.TARGET_RUN : mode;
+        dailyChallenge = null;
+        if (currentMode == GameMode.DAILY) {
+            if (ghostReplay != null) {
+                var header = ghostReplay.header();
+                dailyChallenge = DailySeed.recordedChallenge(header.dailyDate(), header.rulesVersion(), header.seed());
+            }
+            if (dailyChallenge == null) {
+                dailyChallenge = DailySeed.challengeFor(DailySeed.todayUtc());
+                ghostReplay = ReplayStore.shared().bestDaily(dailyChallenge, currentDifficulty.name());
+            }
         }
-        // Pre-compute the ghost before the live session exists: the ghost
-        // re-simulation resets the static TimeManager, so they must not overlap.
-        ghostTrace = ghostReplay == null ? null : com.ycom.replay.ReplayPlayer.simulate(ghostReplay).trace();
-        currentTheme = currentMode == com.ycom.core.GameMode.DAILY
-                ? com.ycom.theme.TrackTheme.dailyTheme(com.ycom.core.DailySeed.today())
+        // A cache miss re-simulates using the static TimeManager before the live session starts.
+        ghostTrace = ghostReplay == null ? null : replayPlayer.traceFor(ghostReplay);
+        currentTheme = dailyChallenge != null
+                ? com.ycom.theme.TrackTheme.dailyTheme(dailyChallenge.seed())
                 : com.ycom.theme.TrackTheme.fromId(com.ycom.settings.SettingsService.get().selectedTheme);
         AudioManager.setThemeBgm(currentTheme.definition().bgmFile());
         renderSystem = new RenderSystem(canvas, profile.selectedSkin(), currentTheme);
         boolean headStart = profile.tryConsumeHeadStart();
-        if (ghostReplay != null) {
-            // Racing a ghost replays the recorded course seed exactly.
-            session = new GameSession(currentDifficulty, currentMode, ghostReplay.header().seed(),
+        if (dailyChallenge != null) {
+            session = new GameSession(currentDifficulty, currentMode, dailyChallenge.seed(),
                     profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
-        } else if (currentMode == com.ycom.core.GameMode.DAILY) {
-            // Everyone in the world shares today's UTC course.
-            session = new GameSession(currentDifficulty, currentMode, com.ycom.core.DailySeed.today(),
+        } else if (ghostReplay != null) {
+            session = new GameSession(currentDifficulty, currentMode, ghostReplay.header().seed(),
                     profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
         } else {
             session = new GameSession(currentDifficulty, currentMode, profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
         }
-        boolean daily = currentMode == com.ycom.core.GameMode.DAILY;
-        recorder = new com.ycom.replay.ReplayRecorder(session.seed(), currentMode.name(),
+        recorder = new ReplayRecorder(session.seed(), currentMode.name(),
                 currentDifficulty.name(), currentTheme.name(), profile.selectedSkin().id(),
-                daily ? com.ycom.core.DailySeed.todayUtc().toString() : null,
-                daily ? com.ycom.core.DailySeed.RULES_VERSION : null,
+                dailyChallenge == null ? null : dailyChallenge.date().toString(),
+                dailyChallenge == null ? null : dailyChallenge.rulesVersion(),
                 headStart, profile.coins(), profile.capsules());
         currentSeed = session.seed();
         sessionId = SESSION_IDS.incrementAndGet();
@@ -286,7 +297,7 @@ public class PlayingState implements GameState {
         }
         settled = true;
         saveReplay();
-        if (currentMode == com.ycom.core.GameMode.DAILY) {
+        if (dailyChallenge != null) {
             return settleDailyRun();
         }
         // Mission rewards are paid on top of the wallet at settlement time.
@@ -301,15 +312,16 @@ public class PlayingState implements GameState {
      * "new daily personal best" instead. Coins and capsules still settle.
      */
     private PlayerProfile.RunSettlement settleDailyRun() {
-        boolean dailyBest = com.ycom.core.DailyChallengeStore.shared().record(
-                new com.ycom.core.DailyChallengeStore.Entry(
-                        com.ycom.core.DailySeed.todayUtc().toString(),
-                        session.seed(),
+        boolean dailyBest = DailyChallengeStore.shared().record(
+                new DailyChallengeStore.Entry(
+                        dailyChallenge.date().toString(),
+                        dailyChallenge.seed(),
                         session.score(),
                         session.distanceMeters(),
                         session.missionsCompletedCount(),
                         session.reviveUsed(),
-                        profile.username()));
+                        profile.username(),
+                        dailyChallenge.rulesVersion()));
         profile.settleRun(0,
                 session.coins() + session.missionRewardCoins(),
                 session.capsules());
@@ -324,26 +336,25 @@ public class PlayingState implements GameState {
         if (recorder == null || session == null) {
             return;
         }
-        com.ycom.replay.Replay replay = recorder.finish(
+        Replay replay = recorder.finish(
                 session.ticks(), session.score(), session.distanceMeters());
         recorder = null;
         lastReplay = replay;
-        com.ycom.replay.ReplayStore.shared().save(replay);
+        ReplayStore.shared().save(replay);
     }
 
     /** The replay of the most recently settled run, or {@code null}. */
-    public com.ycom.replay.Replay lastReplay() {
+    public Replay lastReplay() {
         return lastReplay;
     }
 
     /** Restarts on the recorded run's exact seed with its ghost overlaid. */
-    public void resetGameAgainstGhost(com.ycom.replay.Replay replay) {
+    public void resetGameAgainstGhost(Replay replay) {
         if (replay == null) {
             resetGame();
             return;
         }
-        ghostRequest = replay;
-        resetGame(parseDifficulty(replay.header().difficulty()), parseMode(replay.header().mode()));
+        resetGame(parseDifficulty(replay.header().difficulty()), parseMode(replay.header().mode()), replay);
     }
 
     private static Config.Difficulty parseDifficulty(String raw) {
@@ -354,11 +365,11 @@ public class PlayingState implements GameState {
         }
     }
 
-    private static com.ycom.core.GameMode parseMode(String raw) {
+    private static GameMode parseMode(String raw) {
         try {
-            return com.ycom.core.GameMode.valueOf(raw);
+            return GameMode.valueOf(raw);
         } catch (IllegalArgumentException | NullPointerException ex) {
-            return com.ycom.core.GameMode.TARGET_RUN;
+            return GameMode.TARGET_RUN;
         }
     }
 
@@ -780,8 +791,8 @@ public class PlayingState implements GameState {
 
     public com.ycom.core.PhysicsSnapshot createPhysicsSnapshot() {
         if (session == null) return null;
-        com.ycom.replay.GhostTrace.Sample ghost =
-                ghostTrace == null ? null : ghostTrace.at(session.ticks());
+        // The first ghost sample is the pose after the first completed tick.
+        GhostTrace.Sample ghost = ghostTrace == null ? null : ghostTrace.at(session.ticks() - 1);
         return session.snapshot(deathSequence.isActive(), awaitingRevival, deathSequence.timerSeconds(), ghost);
     }
 }

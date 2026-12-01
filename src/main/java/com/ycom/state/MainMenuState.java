@@ -3,6 +3,8 @@ package com.ycom.state;
 import com.ycom.account.Account;
 import com.ycom.account.Session;
 import com.ycom.core.Config;
+import com.ycom.core.DailyChallengeStore;
+import com.ycom.core.DailySeed;
 import com.ycom.resource.AudioManager;
 import com.ycom.system.InputSystem;
 import javafx.scene.canvas.Canvas;
@@ -12,6 +14,10 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import javafx.scene.text.Text;
 
+import java.time.Duration;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+
 public class MainMenuState implements GameState {
     private final GameStateManager gsm;
     private final Canvas canvas;
@@ -19,6 +25,7 @@ public class MainMenuState implements GameState {
 
     private double time = 0.0;
     private com.ycom.core.GameMode selectedMode = com.ycom.core.GameMode.TARGET_RUN;
+    private DailySeed.Challenge displayedChallenge;
 
     public MainMenuState(GameStateManager gsm, Canvas canvas, InputSystem input) {
         this.gsm = gsm;
@@ -45,7 +52,7 @@ public class MainMenuState implements GameState {
 
         if (clicked) {
             if (btnMode().contains(mx, my)) selectedMode = selectedMode.next();
-            else if (selectedMode != com.ycom.core.GameMode.DAILY && btnTheme().contains(mx, my)) {
+            else if (selectedMode != com.ycom.core.GameMode.DAILY && btnTheme(null).contains(mx, my)) {
                 com.ycom.theme.TrackTheme next = com.ycom.theme.TrackTheme
                         .fromId(com.ycom.settings.SettingsService.get().selectedTheme).next();
                 com.ycom.settings.SettingsService.update(s -> s.withSelectedTheme(next.name()));
@@ -79,9 +86,15 @@ public class MainMenuState implements GameState {
         UIUtils.drawBackgroundAndTrack(gc, time);
         drawTitle(gc);
 
+        ZonedDateTime dailyNow = selectedMode == com.ycom.core.GameMode.DAILY
+                ? ZonedDateTime.now(ZoneOffset.UTC) : null;
+        if (dailyNow != null && (displayedChallenge == null || !dailyNow.toLocalDate().equals(displayedChallenge.date()))) {
+            displayedChallenge = DailySeed.challengeFor(dailyNow.toLocalDate());
+        }
+
         // 4. Buttons
         UIUtils.drawNeoButton(gc, input, btnMode());
-        UIUtils.drawNeoButton(gc, input, btnTheme());
+        UIUtils.drawNeoButton(gc, input, btnTheme(dailyNow == null ? null : displayedChallenge));
         UIUtils.drawNeoButton(gc, input, btnEasy());
         UIUtils.drawNeoButton(gc, input, btnMedium());
         UIUtils.drawNeoButton(gc, input, btnHard());
@@ -95,21 +108,18 @@ public class MainMenuState implements GameState {
         UIUtils.drawNeoButton(gc, input, btnSettings());
 
         drawUserInfo(gc);
-        if (selectedMode == com.ycom.core.GameMode.DAILY) {
-            drawDailyInfo(gc);
+        if (dailyNow != null) {
+            drawDailyInfo(gc, dailyNow, displayedChallenge);
         }
 
         gc.setTextAlign(TextAlignment.LEFT);
     }
 
     /** Today's challenge card: UTC date, time until reset, and today's personal best. */
-    private void drawDailyInfo(GraphicsContext gc) {
-        java.time.LocalDate today = com.ycom.core.DailySeed.todayUtc();
-        long minutesLeft = java.time.Duration.between(
-                java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC),
-                today.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC)).toMinutes();
-        com.ycom.core.DailyChallengeStore.Entry best =
-                com.ycom.core.DailyChallengeStore.shared().bestFor(today);
+    private void drawDailyInfo(GraphicsContext gc, ZonedDateTime now, DailySeed.Challenge challenge) {
+        var today = challenge.date();
+        long minutesLeft = Duration.between(now, today.plusDays(1).atStartOfDay(ZoneOffset.UTC)).toMinutes();
+        DailyChallengeStore.Entry best = DailyChallengeStore.shared().bestFor(challenge);
 
         double w = 640, h = 210;
         double x = Config.LOGICAL_WIDTH - w - 40;
@@ -191,9 +201,9 @@ public class MainMenuState implements GameState {
         return new UIUtils.NeoBtn(90, 355, 400, 60, UIUtils.PINK, "模式：" + selectedMode.label, 24);
     }
     /** Cycles the selected visual theme; Daily mode shows the fixed theme of the day instead. */
-    private UIUtils.NeoBtn btnTheme() {
-        String text = selectedMode == com.ycom.core.GameMode.DAILY
-                ? "今日主题：" + com.ycom.theme.TrackTheme.dailyTheme(com.ycom.core.DailySeed.today()).label()
+    private UIUtils.NeoBtn btnTheme(DailySeed.Challenge challenge) {
+        String text = challenge != null
+                ? "今日主题：" + com.ycom.theme.TrackTheme.dailyTheme(challenge.seed()).label()
                 : "主题：" + com.ycom.theme.TrackTheme.fromId(
                         com.ycom.settings.SettingsService.get().selectedTheme).label();
         return new UIUtils.NeoBtn(Config.LOGICAL_WIDTH - 440, 355, 400, 60, UIUtils.WHITE, text, 18);

@@ -1,0 +1,91 @@
+package com.ycom.training;
+
+import com.ycom.replay.ReplayCodec;
+import com.ycom.util.Json;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
+/** Line-delimited JSON bridge for a Python environment. One command produces one reply. */
+public final class TrainingServer {
+    private TrainingRun run;
+
+    public static void main(String[] args) throws IOException {
+        try (BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+             PrintWriter output = new PrintWriter(System.out, true, StandardCharsets.UTF_8)) {
+            serve(input, output);
+        }
+    }
+
+    static void serve(BufferedReader input, PrintWriter output) throws IOException {
+        TrainingServer server = new TrainingServer();
+        String line;
+        while ((line = input.readLine()) != null) {
+            Map<String, Object> response;
+            try {
+                response = server.handle(Json.parseObject(line));
+            } catch (IllegalArgumentException | IllegalStateException ex) {
+                String message = ex.getMessage();
+                response = Map.of("error", message == null ? "Invalid command." : message);
+            }
+            // Json.write already escapes newlines inside string values.
+            output.println(Json.write(response).replace("\n", ""));
+        }
+    }
+
+    private Map<String, Object> handle(Map<String, Object> request) {
+        return switch (Json.getString(request, "command", "")) {
+            case "reset" -> reset(request);
+            case "step" -> encode(activeRun().step(action(request.get("action"))));
+            case "replay" -> Map.of("replay", ReplayCodec.toJson(activeRun().replay()));
+            default -> throw new IllegalArgumentException("Expected command reset, step, or replay.");
+        };
+    }
+
+    private Map<String, Object> reset(Map<String, Object> request) {
+        String seed = Json.getString(request, "seed", "");
+        TrainingCourse course = TrainingCourse.valueOf(Json.getString(request, "course", "LANE_BLOCKS"));
+        run = new TrainingRun(course, Long.parseLong(seed));
+        return encode(run.initialState());
+    }
+
+    private TrainingRun activeRun() {
+        if (run == null) {
+            throw new IllegalStateException("Reset before starting an episode.");
+        }
+        return run;
+    }
+
+    private static TrainingRun.Action action(Object value) {
+        if (!(value instanceof Number number) || number.doubleValue() != number.intValue()) {
+            throw new IllegalArgumentException("Action must be an integer from 0 through 4.");
+        }
+        return switch (number.intValue()) {
+            case 0 -> TrainingRun.Action.KEEP;
+            case 1 -> TrainingRun.Action.LEFT;
+            case 2 -> TrainingRun.Action.RIGHT;
+            case 3 -> TrainingRun.Action.JUMP;
+            case 4 -> TrainingRun.Action.SLIDE;
+            default -> throw new IllegalArgumentException("Action must be an integer from 0 through 4.");
+        };
+    }
+
+    private static Map<String, Object> encode(TrainingRun.Result result) {
+        TrainingRun.Observation obs = result.observation();
+        Map<String, Object> observation = obs.obstacleTypes().isEmpty()
+                ? Map.of("x", obs.x(), "lane", obs.lane(), "speed", obs.speed(), "obstacleDistances", obs.obstacleDistances())
+                : Map.of("x", obs.x(), "lane", obs.lane(), "speed", obs.speed(), "obstacleDistances", obs.obstacleDistances(),
+                        "y", obs.y(), "sliding", obs.sliding(), "obstacleTypes", obs.obstacleTypes());
+        return Map.of(
+                "observation", observation,
+                "reward", result.reward(),
+                "terminated", result.terminated(),
+                "truncated", result.truncated(),
+                "physicsTicks", result.physicsTicks(),
+                "distanceMeters", result.distanceMeters());
+    }
+}

@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 
 /**
  * Stable, versioned seed for the daily challenge.
@@ -22,7 +23,26 @@ public final class DailySeed {
     /** Part of the hashed material — bump on gameplay-rule changes. */
     public static final String RULES_VERSION = "rules-v2";
 
+    public record Challenge(LocalDate date, long seed, String rulesVersion) {}
+
     private DailySeed() {}
+
+    public static Challenge challengeFor(LocalDate utcDate) {
+        return new Challenge(utcDate, forDate(utcDate), RULES_VERSION);
+    }
+
+    /** Resolves a recorded challenge if the current rules can reproduce its course. */
+    public static Challenge recordedChallenge(String date, String rulesVersion, long seed) {
+        if (date == null || !RULES_VERSION.equals(rulesVersion)) {
+            return null;
+        }
+        try {
+            Challenge challenge = challengeFor(LocalDate.parse(date));
+            return challenge.seed() == seed ? challenge : null;
+        } catch (DateTimeParseException ex) {
+            return null;
+        }
+    }
 
     /** The daily seed for the given UTC calendar date. */
     public static long forDate(LocalDate utcDate) {

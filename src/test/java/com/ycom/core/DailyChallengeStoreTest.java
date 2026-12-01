@@ -78,4 +78,23 @@ class DailyChallengeStoreTest {
         assertNull(store.bestFor(LocalDate.of(2026, 7, 10)));
         assertTrue(store.entries().isEmpty());
     }
+
+    @Test
+    void mislabeledLegacyResultCannotBlockTheActualDailyBest() throws Exception {
+        Path dir = tempDir();
+        var challenge = DailySeed.challengeFor(LocalDate.of(2026, 12, 1));
+        long previousSeed = DailySeed.forDate(challenge.date().minusDays(1));
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve("daily_challenge.json"), """
+                {"schemaVersion":1,"entries":[{"date":"%s","seed":"%d","score":10000}]}
+                """.formatted(challenge.date(), previousSeed));
+
+        DailyChallengeStore store = new DailyChallengeStore(dir);
+        assertEquals("rules-v2", store.bestFor(challenge.date()).rulesVersion());
+        assertNull(store.bestFor(challenge));
+        var actual = new DailyChallengeStore.Entry(challenge.date().toString(), challenge.seed(),
+                500, 100, 0, false, "demo", challenge.rulesVersion());
+        assertTrue(store.record(actual));
+        assertEquals(actual, new DailyChallengeStore(dir).bestFor(challenge));
+    }
 }

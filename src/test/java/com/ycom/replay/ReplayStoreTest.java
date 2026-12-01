@@ -1,11 +1,13 @@
 package com.ycom.replay;
 
+import com.ycom.core.DailySeed;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -115,9 +117,64 @@ class ReplayStoreTest {
         store.save(replay("DAILY", "MEDIUM", 9000, "2026-07-11", "D1"));
         store.save(replay("DAILY", "HARD", 8000, "2026-07-10", "D1"));
         store.save(replay("DAILY", "MEDIUM", 7000, "2026-07-10", "D2"));
+        DailySeed.Challenge challenge =
+                new DailySeed.Challenge(LocalDate.of(2026, 7, 10), expected.header().seed(), "D1");
 
         ReplayStore reloaded = new ReplayStore(dir);
-        assertEquals(expected, reloaded.bestDaily("2026-07-10", "D1", "MEDIUM"));
-        assertNull(reloaded.bestDaily("2026-07-09", "D1", "MEDIUM"));
+        assertEquals(expected, reloaded.bestDaily(challenge, "MEDIUM"));
+        assertNull(reloaded.bestDaily(DailySeed.challengeFor(challenge.date()), "MEDIUM"));
+    }
+
+    @Test
+    void dailyRetentionKeepsBestPerDateRulesAndDifficulty() {
+        Path dir = tempDir();
+        ReplayStore store = new ReplayStore(dir);
+        String yesterday = "2026-11-30";
+        String today = "2026-12-01";
+        for (int score = 1000; score < 1010; score++) {
+            store.save(replay("DAILY", "MEDIUM", score, yesterday, "D1"));
+        }
+        Replay todaysBest = replay("DAILY", "MEDIUM", 500, today, "D1");
+        Path bestPath = store.save(todaysBest);
+        assertNotNull(bestPath);
+        assertTrue(Files.exists(bestPath));
+        assertNull(store.save(replay("DAILY", "MEDIUM", 400, today, "D1")));
+
+        // The other group replays intentionally share the best run's filename metadata.
+        store.save(replay("DAILY", "HARD", 500, today, "D1"));
+        store.save(replay("DAILY", "MEDIUM", 500, today, "D2"));
+        ReplayStore reloaded = new ReplayStore(dir);
+        var challenge = new DailySeed.Challenge(LocalDate.parse(today), todaysBest.header().seed(), "D1");
+        assertEquals(4, reloaded.list().size());
+        assertEquals(todaysBest, reloaded.bestDaily(challenge, "MEDIUM"));
+    }
+
+    @Test
+    void dailyRetentionExpiresOldDatesEvenWhenTheyHaveHigherScores() {
+        ReplayStore store = new ReplayStore(tempDir());
+        LocalDate firstDay = LocalDate.of(2026, 10, 1);
+        Path firstPath = store.save(replay("DAILY", "MEDIUM", 10000, firstDay.toString(), "D1"));
+        for (int offset = 1; offset <= ReplayStore.KEEP_DAILY_DATES; offset++) {
+            store.save(replay("DAILY", "MEDIUM", offset, firstDay.plusDays(offset).toString(), "D1"));
+        }
+
+        assertNotNull(firstPath);
+        assertTrue(Files.notExists(firstPath));
+        assertEquals(ReplayStore.KEEP_DAILY_DATES, store.list().size());
+    }
+
+    @Test
+    void mislabeledLegacyReplayDoesNotDisplaceCurrentCourse() {
+        ReplayStore store = new ReplayStore(tempDir());
+        var challenge = DailySeed.challengeFor(LocalDate.of(2026, 12, 1));
+        String date = challenge.date().toString();
+        Replay mislabeled = replay("DAILY", "MEDIUM", 1000, date, challenge.rulesVersion());
+        store.save(mislabeled);
+        Replay valid = new ReplayRecorder(challenge.seed(), "DAILY", "MEDIUM", "CLASSIC_UKIYO_E",
+                "DEFAULT", date, challenge.rulesVersion(), false, 0, 0).finish(120, 500, 100);
+        store.save(valid);
+
+        assertEquals(valid, store.bestDaily(challenge, "MEDIUM"));
+        assertTrue(store.list().contains(mislabeled));
     }
 }
