@@ -235,7 +235,8 @@ def shaped_reward(reward, changed_lane, action, lane_change_cost, vertical_actio
 
 def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_change_cost=0.0,
           mask_edge_actions=False, vertical_action_cost=0.0, validation_action_limits=None, slide_action_cost=None,
-          *, initial_checkpoint=None, training_reset=None, checkpoint_validator=None, first_validation_step=0):
+          *, initial_checkpoint=None, training_reset=None, checkpoint_validator=None, first_validation_step=0,
+          coin_reward=0.0):
     torch.set_num_threads(1)
     torch.manual_seed(seed)
     torch.use_deterministic_algorithms(True)
@@ -342,6 +343,7 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                         **({"validation_action_limits": tuple(validation_action_limits)}
                            if validation_action_limits is not None else {}),
                         **({"slide_action_cost": slide_action_cost} if slide_action_cost is not None else {}),
+                        **({"coin_reward": coin_reward} if coin_reward > 0 or course == "ENDLESS_PICKUP" else {}),
                     },
                     output / "model.pt",
                 )
@@ -382,6 +384,7 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
         if first_validation_step == 0:
             validate(0, 1.0)
         observation = reset(runner)
+        prev_coins = 0
         state = encode_observation(observation, course)
         decay_steps = max(1, int(steps * 0.70))
         for step in range(1, steps + 1):
@@ -395,8 +398,14 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
             next_observation = result["observation"]
             next_state = encode_observation(next_observation, course)
             changed_lane = next_observation["lane"] != observation["lane"]
-            reward = shaped_reward(result["reward"], changed_lane, action,
-                                   lane_change_cost, vertical_action_cost, slide_action_cost)
+            current_coins = int(result.get("runCoinsEarned", 0))
+            delta_coins = max(0, current_coins - prev_coins)
+            prev_coins = current_coins
+            reward = (
+                shaped_reward(result["reward"], changed_lane, action,
+                              lane_change_cost, vertical_action_cost, slide_action_cost)
+                + coin_reward * delta_coins
+            )
             replay.add(state, action, reward, next_state, result["terminated"])
             if step >= WARMUP_STEPS and step % UPDATE_INTERVAL == 0:
                 recent_losses.append(optimize(online, target, optimizer, replay, mask_edge_actions))
@@ -406,6 +415,7 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                 episodes += 1
                 recent_distances.append(result["distanceMeters"])
                 observation = reset(runner)
+                prev_coins = 0
                 state = encode_observation(observation, course)
             else:
                 observation, state = next_observation, next_state
