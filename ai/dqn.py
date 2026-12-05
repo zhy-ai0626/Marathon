@@ -24,6 +24,15 @@ INPUT_SIZE = 8
 ACTION_COUNT = 3
 MIXED_INPUT_SIZE = 25
 MIXED_ACTION_COUNT = 5
+PICKUP_ITEM_TYPES = ("MAGNET", "ENERGY_DRINK", "TREADMILL", "REVIVAL_CAPSULE", "RANDOM_ITEM")
+PICKUP_EXTRA_INPUT_SIZE = 32
+ENDLESS_PICKUP_INPUT_SIZE = MIXED_INPUT_SIZE + PICKUP_EXTRA_INPUT_SIZE
+ENDLESS_PICKUP_HIDDEN_SIZE = 128
+MAGNET_DURATION_SECONDS = 10.0
+BOOST_DURATION_SECONDS = 3.0
+MULTIPLIER_DURATION_SECONDS = 10.0
+OBS_VERSION_V1 = 1
+OBS_VERSION_V2 = 2
 OBSTACLE_TYPES = ("NONE", "LANE_BLOCK", "JUMP_OBSTACLE", "SLIDE_OBSTACLE")
 LEFT_LANE_FEATURE = 1
 RIGHT_LANE_FEATURE = 3
@@ -37,10 +46,11 @@ CHECKPOINT_VERSION = 1
 VERTICAL_VALIDATION_MIN_COMPLETION_PERCENT = 98
 
 
-def encode_observation(observation, course="LANE_BLOCKS"):
+def encode_observation(observation, course="LANE_BLOCKS", *, pickups=False):
     lane = observation["lane"]
     speed = observation["speed"]
     distances = observation["obstacleDistances"]
+    use_pickups = pickups or course == "ENDLESS_PICKUP"
     features = [
         observation["x"] / 4.0,
         float(lane == -1),
@@ -49,17 +59,44 @@ def encode_observation(observation, course="LANE_BLOCKS"):
         speed / 30.0,
         *(distance / 60.0 for distance in distances),
     ]
-    if course == "MIXED_ACTIONS":
+    if course == "MIXED_ACTIONS" or use_pickups:
         # A separate short-horizon scale retains precision in the timing window.
         reaction_distance = max(speed * 0.55, 1.0)
         features.extend(min(distance / reaction_distance, 1.0) for distance in distances)
         features.extend((observation["y"] / 3.3, float(observation["sliding"])))
         for obstacle in observation["obstacleTypes"]:
             features.extend(float(obstacle == category) for category in OBSTACLE_TYPES)
+    if use_pickups:
+        p = observation.get("pickups")
+        if p is None:
+            features.extend((1.0, 1.0, 1.0))
+            features.extend((0.0, 0.0, 0.0))
+            features.extend((0.0, 0.0, 0.0))
+            features.extend((1.0, 1.0, 1.0))
+            features.extend([0.0] * (3 * len(PICKUP_ITEM_TYPES)))
+            features.extend((0.0, 0.0, 0.0))
+            features.append(speed / 30.0)
+            features.append(0.0)
+        else:
+            features.extend(min(float(d) / 60.0, 1.0) for d in p["coinDistances"])
+            features.extend(min(float(c) / 10.0, 1.0) for c in p["coinCounts30m"])
+            features.extend(float(bool(h)) for h in p["coinHigh"])
+            features.extend(min(float(d) / 60.0, 1.0) for d in p["itemDistances"])
+            for item_type in p["itemTypes"]:
+                features.extend(float(item_type == category) for category in PICKUP_ITEM_TYPES)
+            features.extend((
+                min(float(p["magnetRemaining"]) / MAGNET_DURATION_SECONDS, 1.0),
+                min(float(p["boostRemaining"]) / BOOST_DURATION_SECONDS, 1.0),
+                min(float(p["multiplierRemaining"]) / MULTIPLIER_DURATION_SECONDS, 1.0),
+                float(p["baseSpeed"]) / 30.0,
+                min(float(p["capsules"]), 1.0),
+            ))
     return np.asarray(features, dtype=np.float32)
 
 
 def network_shape(course):
+    if course == "ENDLESS_PICKUP":
+        return ENDLESS_PICKUP_INPUT_SIZE, ENDLESS_PICKUP_HIDDEN_SIZE, MIXED_ACTION_COUNT
     if course == "MIXED_ACTIONS":
         return MIXED_INPUT_SIZE, 96, MIXED_ACTION_COUNT
     return INPUT_SIZE, 64, ACTION_COUNT
@@ -88,12 +125,13 @@ def mask_edge_values(values, states):
     return values.masked_fill(blocked, -torch.inf)
 
 
-def greedy_policy(network, mask_edge_actions=False, course="LANE_BLOCKS"):
+def greedy_policy(network, mask_edge_actions=False, course="LANE_BLOCKS", *, pickups=False):
     network.eval()
+    use_pickups = pickups or course == "ENDLESS_PICKUP"
 
     @torch.inference_mode()
     def choose(observation):
-        state = torch.from_numpy(encode_observation(observation, course))
+        state = torch.from_numpy(encode_observation(observation, course, pickups=use_pickups))
         values = network(state)
         if mask_edge_actions:
             values = mask_edge_values(values, state)
@@ -109,14 +147,16 @@ def load_policy(model_path):
     if checkpoint["format_version"] != CHECKPOINT_VERSION:
         raise ValueError("Unsupported DQN checkpoint format")
     course = checkpoint.get("course", "LANE_BLOCKS")
-    if course not in COURSE_SEEDS:
+    if course not in (*COURSE_SEEDS, "ENDLESS_PICKUP"):
         raise ValueError(f"Unsupported DQN course in checkpoint: {course}")
     expected_shape = network_shape(course)
-    if checkpoint.get("network_shape", expected_shape) != expected_shape:
+    if tuple(checkpoint.get("network_shape", expected_shape)) != expected_shape:
         raise ValueError(f"Unsupported DQN architecture for {course}")
+    obs_version = int(checkpoint.get("obs_version", OBS_VERSION_V1))
+    use_pickups = obs_version >= OBS_VERSION_V2 or course == "ENDLESS_PICKUP"
     network = make_network(course)
     network.load_state_dict(checkpoint["model_state"])
-    return greedy_policy(network, checkpoint.get("mask_edge_actions", False), course)
+    return greedy_policy(network, checkpoint.get("mask_edge_actions", False), course, pickups=use_pickups)
 
 
 class ReplayBuffer:
@@ -201,22 +241,29 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
     torch.use_deterministic_algorithms(True)
     course_rng = random.Random(seed)
     explore_rng = random.Random(seed ^ 0x52A8)
-    train_seeds, validation_seeds = COURSE_SEEDS[course]
+    if course in COURSE_SEEDS:
+        train_seeds, validation_seeds = COURSE_SEEDS[course]
+    else:
+        if training_reset is None or checkpoint_validator is None:
+            raise ValueError(f"Course {course} requires custom training_reset and checkpoint_validator.")
+        train_seeds, validation_seeds = (), ()
     input_size, _, action_count = network_shape(course)
+    obs_version = OBS_VERSION_V2 if course == "ENDLESS_PICKUP" else OBS_VERSION_V1
     rank_by_efficiency = course != "LANE_BLOCKS" or lane_change_cost > 0 or mask_edge_actions
     online = make_network(course)
     if initial_checkpoint is not None:
         checkpoint = torch.load(initial_checkpoint, map_location="cpu", weights_only=True)
         if (checkpoint.get("format_version") != CHECKPOINT_VERSION or checkpoint.get("course") != course
-                or checkpoint.get("network_shape") != network_shape(course)):
+                or tuple(checkpoint.get("network_shape")) != network_shape(course)):
             raise ValueError(f"Training checkpoint does not match the {course} network.")
         online.load_state_dict(checkpoint["model_state"])
     target = make_network(course)
     target.load_state_dict(online.state_dict())
     target.eval()
-    policy = greedy_policy(online, mask_edge_actions, course)
+    policy = greedy_policy(online, mask_edge_actions, course, pickups=(obs_version >= OBS_VERSION_V2))
     optimizer = torch.optim.Adam(online.parameters(), lr=3e-4)
-    replay = ReplayBuffer(seed, input_size, 100_000 if course == "MIXED_ACTIONS" else REPLAY_SIZE)
+    replay_capacity = 100_000 if course in ("MIXED_ACTIONS", "ENDLESS_PICKUP") else REPLAY_SIZE
+    replay = ReplayBuffer(seed, input_size, replay_capacity)
     recent_losses = deque(maxlen=1_000)
     recent_distances = deque(maxlen=100)
     episodes = 0
@@ -277,6 +324,7 @@ def train(steps, seed, output, validation_interval, course="LANE_BLOCKS", lane_c
                 torch.save(
                     {
                         "format_version": CHECKPOINT_VERSION,
+                        "obs_version": obs_version,
                         "model_state": online.state_dict(),
                         "training_seed": seed,
                         "step": step,

@@ -237,6 +237,17 @@ public class GameSession {
         return world.getPlayer().revivalCount();
     }
 
+    /** Counts of power-ups picked up during this run, keyed by {@code ObjectKind} name. */
+    public java.util.Map<String, Integer> pickupCounts() {
+        return collisionSystem.pickupCounts();
+    }
+
+    /** Remaining active seconds for {@code effectId} ("magnet", "boost", "score_multiplier"), or 0. */
+    public double effectRemainingSeconds(String effectId) {
+        com.ycom.system.effect.PowerUpEffect effect = effectSystem.getEffect(effectId);
+        return effect == null ? 0.0 : Math.max(0.0, effect.duration());
+    }
+
     /** Whole meters travelled this run (the daily-board distance). */
     public int distanceMeters() {
         return (int) world.getPlayer().getZ();

@@ -121,3 +121,64 @@ class DqnTest(unittest.TestCase):
                 "model_state": model.state_dict(), "mask_edge_actions": True,
             }, checkpoint)
             self.assertEqual(dqn.load_policy(checkpoint)(observation), 3)
+
+    def test_pickup_encoding_and_v2_checkpoint_compatibility(self):
+        self.assertEqual(dqn.network_shape("ENDLESS_PICKUP"), (57, 128, 5))
+        obs = {
+            "x": 0.0, "lane": 0, "speed": 36.0, "y": 0.0, "sliding": False,
+            "obstacleDistances": [60.0, 30.0, 15.0],
+            "obstacleTypes": ["NONE", "NONE", "JUMP_OBSTACLE"],
+            "pickups": {
+                "coinDistances": [6.0, 12.0, 60.0],
+                "coinCounts30m": [15, 3, 0],
+                "coinHigh": [True, False, False],
+                "itemDistances": [18.0, 60.0, 30.0],
+                "itemTypes": ["ENERGY_DRINK", "NONE", "MAGNET"],
+                "magnetRemaining": 5.0,
+                "boostRemaining": 1.5,
+                "multiplierRemaining": 10.0,
+                "baseSpeed": 24.0,
+                "capsules": 2,
+            },
+        }
+        vec = dqn.encode_observation(obs, pickups=True)
+        self.assertEqual(vec.shape, (57,))
+        # coinDistances/60, coinCounts30m clipped /10, coinHigh, itemDistances/60
+        self.assertAlmostEqual(float(vec[25]), 0.1, places=5)
+        self.assertAlmostEqual(float(vec[28]), 1.0, places=5)
+        self.assertAlmostEqual(float(vec[29]), 0.3, places=5)
+        self.assertAlmostEqual(float(vec[31]), 1.0, places=5)
+        self.assertAlmostEqual(float(vec[34]), 0.3, places=5)
+        # lane -1 itemType = ENERGY_DRINK -> index 1 in PICKUP_ITEM_TYPES -> 37 + 1 = 38
+        self.assertAlmostEqual(float(vec[38]), 1.0, places=5)
+        # lane 1 itemType = MAGNET -> index 0 in lane 2 -> 37 + 10 = 47
+        self.assertAlmostEqual(float(vec[47]), 1.0, places=5)
+        # magnet=0.5, boost=0.5, mult=1.0, baseSpeed=24/30=0.8, capsules=1.0
+        self.assertAlmostEqual(float(vec[52]), 0.5, places=5)
+        self.assertAlmostEqual(float(vec[53]), 0.5, places=5)
+        self.assertAlmostEqual(float(vec[54]), 1.0, places=5)
+        self.assertAlmostEqual(float(vec[55]), 0.8, places=5)
+        self.assertAlmostEqual(float(vec[56]), 1.0, places=5)
+
+        # Without pickups dict (fixed course compatibility), encodes neutral 57-dim vector.
+        obs_no_pickups = {k: v for k, v in obs.items() if k != "pickups"}
+        vec_fallback = dqn.encode_observation(obs_no_pickups, course="ENDLESS_PICKUP")
+        self.assertEqual(vec_fallback.shape, (57,))
+        self.assertAlmostEqual(float(vec_fallback[55]), 36.0 / 30.0, places=5)
+
+        model_v2 = dqn.make_network("ENDLESS_PICKUP")
+        with torch.no_grad():
+            model_v2[-1].weight.zero_()
+            model_v2[-1].bias.copy_(torch.tensor([0.0, 0.0, 5.0, 0.0, 0.0]))
+        with tempfile.TemporaryDirectory() as directory:
+            v2_path = Path(directory) / "v2.pt"
+            torch.save({
+                "format_version": dqn.CHECKPOINT_VERSION,
+                "obs_version": dqn.OBS_VERSION_V2,
+                "course": "ENDLESS_PICKUP",
+                "network_shape": dqn.network_shape("ENDLESS_PICKUP"),
+                "model_state": model_v2.state_dict(),
+                "mask_edge_actions": True,
+            }, v2_path)
+            self.assertEqual(dqn.load_policy(v2_path)(obs), 2)
+            self.assertEqual(dqn.load_policy(v2_path)(obs_no_pickups), 2)

@@ -76,7 +76,7 @@ class Runner:
         return response
 
     def reset(self, seed, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False,
-              start_speed_seconds=None, difficulty=None):
+              start_speed_seconds=None, difficulty=None, pickup_obs=False):
         fields = {"seed": str(seed), "course": course}
         if duration_seconds is not None:
             fields["durationSeconds"] = duration_seconds
@@ -86,6 +86,8 @@ class Runner:
             fields["startSpeedSeconds"] = start_speed_seconds
         if difficulty is not None:
             fields["difficulty"] = difficulty
+        if pickup_obs:
+            fields["pickupObs"] = True
         return self._request("reset", **fields)
 
     def step(self, action):
@@ -131,7 +133,7 @@ def mixed_rule_action(observation):
 
 
 def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=None,
-                five_actions=False, difficulty=None, decision_trace=None):
+                five_actions=False, difficulty=None, pickup_obs=False, decision_trace=None):
     reset_options = {}
     if duration_seconds is not None:
         reset_options["duration_seconds"] = duration_seconds
@@ -139,6 +141,8 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=
         reset_options["five_actions"] = True
     if difficulty is not None:
         reset_options["difficulty"] = difficulty
+    if pickup_obs:
+        reset_options["pickup_obs"] = True
     result = runner.reset(seed, course, **reset_options)
     lane_changes = ignored_edge_actions = 0
     jump_actions = slide_actions = 0
@@ -148,13 +152,18 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=
         action = policy(observation)
         next_result = runner.step(action)
         if decision_trace is not None:
-            decision_trace({
+            step_record = {
                 "tick": result["physicsTicks"],
                 "observation": observation,
                 "action": action,
                 "next_tick": next_result["physicsTicks"],
                 "next_observation": next_result["observation"],
-            })
+            }
+            if pickup_obs or "pickups" in next_result:
+                step_record["coins"] = next_result.get("runCoinsEarned", 0)
+                step_record["pickups"] = next_result.get("pickups")
+                step_record["revives"] = next_result.get("revives", 0)
+            decision_trace(step_record)
         result = next_result
         jump_actions += action == JUMP
         slide_actions += action == SLIDE

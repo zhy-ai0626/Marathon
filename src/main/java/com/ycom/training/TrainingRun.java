@@ -20,11 +20,13 @@ import com.ycom.theme.TrackTheme;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** One headless episode. Run only one active episode per JVM because the game clock is shared. */
 public final class TrainingRun {
     public static final int TICKS_PER_ACTION = 6;
     public static final double OBSERVATION_RANGE_METERS = 60.0;
+    public static final double COIN_COUNT_WINDOW_METERS = 30.0;
     static final int MAX_START_SPEED_SECONDS = 60;
 
     public enum Action {
@@ -73,8 +75,21 @@ public final class TrainingRun {
         }
     }
 
+    public record PickupObservation(
+            List<Double> coinDistances,
+            List<Integer> coinCounts30m,
+            List<Boolean> coinHigh,
+            List<Double> itemDistances,
+            List<String> itemTypes,
+            double magnetRemaining,
+            double boostRemaining,
+            double multiplierRemaining,
+            double baseSpeed,
+            int capsules) {}
+
     public record Observation(double x, int lane, double speed, List<Double> obstacleDistances,
-                              double y, boolean sliding, List<String> obstacleTypes) {}
+                              double y, boolean sliding, List<String> obstacleTypes,
+                              PickupObservation pickups) {}
 
     public record Result(Observation observation, double reward, boolean terminated, boolean truncated,
                          int physicsTicks, double distanceMeters, Player.VerticalActions verticalActions,
@@ -82,12 +97,14 @@ public final class TrainingRun {
 
     private final int tickLimit;
     private final boolean fiveActions;
+    private final boolean pickupObs;
     private final List<EntitySpec> obstacles;
     private final GameSession session;
     private final ReplayRecorder recorder;
     private final StepInput input = new StepInput();
     private int firstUpcoming;
     private boolean died;
+    private int revives;
 
     public TrainingRun(TrainingCourse course, long seed) {
         this(course, seed, course.tickLimit(), false);
@@ -100,6 +117,7 @@ public final class TrainingRun {
     TrainingRun(TrainingCourse course, long seed, int tickLimit, boolean fiveActions, int startSpeedSeconds) {
         this.tickLimit = tickLimit;
         this.fiveActions = fiveActions || course == TrainingCourse.MIXED_ACTIONS;
+        this.pickupObs = false;
         obstacles = course.obstacles(seed, tickLimit);
         session = GameSession.forObstacleCourse(TrainingCourse.DIFFICULTY, seed, obstacles, false,
                 () -> died = true, startSpeedSeconds);
@@ -109,10 +127,11 @@ public final class TrainingRun {
                 null, null, false, 0, 0) : null;
     }
 
-    private TrainingRun(Config.Difficulty difficulty, long seed, int tickLimit, int startSpeedSeconds) {
+    private TrainingRun(Config.Difficulty difficulty, long seed, int tickLimit, int startSpeedSeconds, boolean pickupObs) {
         Config.Difficulty diff = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
         this.tickLimit = tickLimit;
         this.fiveActions = true;
+        this.pickupObs = pickupObs;
         this.obstacles = null;
         this.session = GameSession.forEndlessTraining(diff, seed, false, () -> died = true, startSpeedSeconds);
         this.recorder = startSpeedSeconds == 0
@@ -129,14 +148,40 @@ public final class TrainingRun {
 
     /** Creates a headless Endless v2 episode starting at {@code startSpeedSeconds} on the curve. */
     public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit, int startSpeedSeconds) {
+        return forEndless(difficulty, seed, tickLimit, startSpeedSeconds, false);
+    }
+
+    /** Creates a headless Endless v2 episode with optional pickup/coin observations. */
+    public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit,
+                                         int startSpeedSeconds, boolean pickupObs) {
         if (tickLimit <= 0 || tickLimit > Replay.MAX_DURATION_TICKS) {
             throw new IllegalArgumentException("Invalid endless episode tick limit: " + tickLimit);
         }
-        return new TrainingRun(difficulty, seed, tickLimit, startSpeedSeconds);
+        return new TrainingRun(difficulty, seed, tickLimit, startSpeedSeconds, pickupObs);
     }
 
     public int score() {
         return session.score();
+    }
+
+    public int coins() {
+        return session.coins();
+    }
+
+    public int runCoinsEarned() {
+        return session.runCoinsEarned();
+    }
+
+    public Map<String, Integer> pickupCounts() {
+        return session.pickupCounts();
+    }
+
+    public int revives() {
+        return revives;
+    }
+
+    public boolean pickupObsEnabled() {
+        return pickupObs;
     }
 
     GameSession session() {
@@ -214,8 +259,70 @@ public final class TrainingRun {
         } else {
             observeLiveWorld(player, playerFront, playerRear, distances, types);
         }
+        PickupObservation pickups = pickupObs ? observePickups(player, playerFront, playerRear) : null;
         return new Observation(player.getX(), player.lane(), Config.BASE_SPEED * TimeManager.getWorldRate(),
-                List.copyOf(distances), player.getY(), player.isSliding(), List.copyOf(types));
+                List.copyOf(distances), player.getY(), player.isSliding(), List.copyOf(types), pickups);
+    }
+
+    private PickupObservation observePickups(Player player, double playerFront, double playerRear) {
+        List<Double> coinDistances = new ArrayList<>(List.of(
+                OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS));
+        List<Integer> coinCounts30m = new ArrayList<>(List.of(0, 0, 0));
+        List<Boolean> coinHigh = new ArrayList<>(List.of(false, false, false));
+        List<Double> itemDistances = new ArrayList<>(List.of(
+                OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS));
+        List<String> itemTypes = new ArrayList<>(List.of("NONE", "NONE", "NONE"));
+
+        for (GameObject obj : session.worldObjects()) {
+            if (!obj.isActive()) {
+                continue;
+            }
+            GameObject.ObjectKind kind = obj.kind();
+            if (kind == GameObject.ObjectKind.PLAYER || kind == GameObject.ObjectKind.OBSTACLE) {
+                continue;
+            }
+            double halfDepth = obj.getDepth() / 2.0;
+            if (obj.getZ() + halfDepth <= playerRear) {
+                continue;
+            }
+            double distance = Math.max(0.0, obj.getZ() - halfDepth - playerFront);
+            if (distance >= OBSERVATION_RANGE_METERS) {
+                continue;
+            }
+            int lane = Math.max(Config.MIN_LANE, Math.min(Config.MAX_LANE,
+                    (int) Math.round(obj.getX() / Config.LANE_WIDTH)));
+            int laneIndex = lane - Config.MIN_LANE;
+            if (kind == GameObject.ObjectKind.COIN) {
+                if (distance <= COIN_COUNT_WINDOW_METERS) {
+                    coinCounts30m.set(laneIndex, coinCounts30m.get(laneIndex) + 1);
+                }
+                if (distance < coinDistances.get(laneIndex)) {
+                    coinDistances.set(laneIndex, distance);
+                    coinHigh.set(laneIndex, obj.getY() >= Config.PLAYER_STANDING_HEIGHT);
+                }
+            } else {
+                if (distance < itemDistances.get(laneIndex)) {
+                    itemDistances.set(laneIndex, distance);
+                    itemTypes.set(laneIndex, kind.name());
+                }
+            }
+        }
+
+        double magnetRemaining = session.effectRemainingSeconds("magnet");
+        double boostRemaining = session.effectRemainingSeconds("boost");
+        double multiplierRemaining = session.effectRemainingSeconds("score_multiplier");
+        double baseSpeed = Config.BASE_SPEED * TimeManager.getDifficultyTimeScale();
+        return new PickupObservation(
+                List.copyOf(coinDistances),
+                List.copyOf(coinCounts30m),
+                List.copyOf(coinHigh),
+                List.copyOf(itemDistances),
+                List.copyOf(itemTypes),
+                magnetRemaining,
+                boostRemaining,
+                multiplierRemaining,
+                baseSpeed,
+                session.capsules());
     }
 
     private void observeLiveWorld(Player player, double playerFront, double playerRear,

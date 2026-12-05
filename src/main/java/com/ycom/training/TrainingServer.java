@@ -47,7 +47,7 @@ public final class TrainingServer {
     private Map<String, Object> handle(Map<String, Object> request) {
         return switch (Json.getString(request, "command", "")) {
             case "reset" -> reset(request);
-            case "step" -> encode(activeRun().step(action(request.get("action"))), activeRun().score());
+            case "step" -> encode(activeRun().step(action(request.get("action"))), activeRun());
             case "replay" -> Map.of("replay", ReplayCodec.toJson(activeRun().replay()));
             default -> throw new IllegalArgumentException("Expected command reset, step, or replay.");
         };
@@ -64,8 +64,12 @@ public final class TrainingServer {
             int tickLimit = request.containsKey("durationSeconds")
                     ? wholeSeconds(request.get("durationSeconds"), "durationSeconds", 1, MAX_DURATION_SECONDS) * TICKS_PER_SECOND
                     : 120 * TICKS_PER_SECOND;
-            run = TrainingRun.forEndless(difficulty, Long.parseLong(seed), tickLimit, startSpeedSeconds);
-            return encode(run.initialState(), run.score());
+            Object pickupObs = request.getOrDefault("pickupObs", false);
+            if (!(pickupObs instanceof Boolean enablePickupObs)) {
+                throw new IllegalArgumentException("pickupObs must be a boolean.");
+            }
+            run = TrainingRun.forEndless(difficulty, Long.parseLong(seed), tickLimit, startSpeedSeconds, enablePickupObs);
+            return encode(run.initialState(), run);
         }
         TrainingCourse course = TrainingCourse.valueOf(courseName);
         Object fiveActions = request.getOrDefault("fiveActions", false);
@@ -78,7 +82,7 @@ public final class TrainingServer {
                 ? wholeSeconds(request.get("durationSeconds"), "durationSeconds", 1, MAX_DURATION_SECONDS) * TICKS_PER_SECOND
                 : course.tickLimit();
         run = new TrainingRun(course, Long.parseLong(seed), tickLimit, enableFiveActions, startSpeedSeconds);
-        return encode(run.initialState(), run.score());
+        return encode(run.initialState(), run);
     }
 
     private static int wholeSeconds(Object value, String field, int min, int max) {
@@ -110,7 +114,7 @@ public final class TrainingServer {
         };
     }
 
-    private static Map<String, Object> encode(TrainingRun.Result result, int score) {
+    private static Map<String, Object> encode(TrainingRun.Result result, TrainingRun run) {
         TrainingRun.Observation obs = result.observation();
         Map<String, Object> observation = new LinkedHashMap<>();
         observation.put("x", obs.x());
@@ -124,7 +128,7 @@ public final class TrainingServer {
         reply.put("truncated", result.truncated());
         reply.put("physicsTicks", result.physicsTicks());
         reply.put("distanceMeters", result.distanceMeters());
-        reply.put("score", score);
+        reply.put("score", run.score());
         if (result.collisionType() != null) {
             reply.put("collisionType", result.collisionType());
         }
@@ -135,6 +139,25 @@ public final class TrainingServer {
             var counts = result.verticalActions();
             reply.put("verticalActions", Map.of("jumpStarts", counts.jumpStarts(),
                     "slideStarts", counts.slideStarts(), "slideExtensions", counts.slideExtensions()));
+        }
+        TrainingRun.PickupObservation pickups = obs.pickups();
+        if (pickups != null) {
+            Map<String, Object> pickupMap = new LinkedHashMap<>();
+            pickupMap.put("coinDistances", pickups.coinDistances());
+            pickupMap.put("coinCounts30m", pickups.coinCounts30m());
+            pickupMap.put("coinHigh", pickups.coinHigh());
+            pickupMap.put("itemDistances", pickups.itemDistances());
+            pickupMap.put("itemTypes", pickups.itemTypes());
+            pickupMap.put("magnetRemaining", pickups.magnetRemaining());
+            pickupMap.put("boostRemaining", pickups.boostRemaining());
+            pickupMap.put("multiplierRemaining", pickups.multiplierRemaining());
+            pickupMap.put("baseSpeed", pickups.baseSpeed());
+            pickupMap.put("capsules", pickups.capsules());
+            observation.put("pickups", pickupMap);
+            reply.put("coins", run.coins());
+            reply.put("runCoinsEarned", run.runCoinsEarned());
+            reply.put("pickups", run.pickupCounts());
+            reply.put("revives", run.revives());
         }
         return reply;
     }

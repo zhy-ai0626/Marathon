@@ -30,6 +30,8 @@ LANE_BLOCK_SWITCH_WINDOW_M = 30.0
 LANE_BLOCK_SEEN_STEPS = 3
 LANE_BLOCK_SWITCH_STEPS = 5
 LANE_BLOCK_OSCILLATION_STEPS = 10
+PICKUP_TYPES = ("MAGNET", "ENERGY_DRINK", "TREADMILL", "REVIVAL_CAPSULE", "RANDOM_ITEM")
+GREEDY_DEATH_WINDOW_TICKS = PHYSICS_TICKS_PER_SECOND
 
 
 def file_record(path: Path) -> dict[str, str]:
@@ -242,6 +244,54 @@ def classify_lane_block_failure(before_collision: list[dict], terminal_observati
     }
 
 
+def classify_greedy_death(before_collision: list[dict], collision_tick: int,
+                          terminal_pickups: dict | None) -> tuple[bool, str | None]:
+    """Return (True, reason) if player collected an item or made a coin-seeking lane switch <=1s before crash."""
+    if not before_collision:
+        return False, None
+    cutoff_tick = collision_tick - GREEDY_DEATH_WINDOW_TICKS
+    window = [s for s in before_collision if int(s.get("next_tick", s["tick"])) >= cutoff_tick]
+    if not window:
+        return False, None
+
+    prior = [s for s in before_collision if s not in window]
+    if prior and prior[-1].get("pickups") is not None:
+        baseline_pickups = prior[-1]["pickups"]
+    elif collision_tick <= GREEDY_DEATH_WINDOW_TICKS + 6:
+        baseline_pickups = {kind: 0 for kind in PICKUP_TYPES}
+    else:
+        baseline_pickups = window[0].get("pickups") or {}
+    end_pickups = terminal_pickups if terminal_pickups is not None else (window[-1].get("pickups") or {})
+    if any(int(end_pickups.get(kind, 0)) > int(baseline_pickups.get(kind, 0)) for kind in PICKUP_TYPES):
+        return True, "picked_up_item_within_1s"
+
+    for step in window:
+        obs = step["observation"]
+        from_lane = int(obs["lane"])
+        to_lane = int(step["next_observation"]["lane"])
+        if to_lane == from_lane:
+            continue
+        from_idx = from_lane + 1
+        to_idx = to_lane + 1
+        speed = float(obs["speed"])
+        obs_dists = obs.get("obstacleDistances") or [60.0, 60.0, 60.0]
+        if float(obs_dists[from_idx]) <= speed * 0.65:
+            continue
+        pickups = obs.get("pickups")
+        if pickups is None:
+            continue
+        counts = pickups.get("coinCounts30m") or [0, 0, 0]
+        coin_dists = pickups.get("coinDistances") or [60.0, 60.0, 60.0]
+        item_dists = pickups.get("itemDistances") or [60.0, 60.0, 60.0]
+        better_coins = int(counts[to_idx]) > int(counts[from_idx])
+        closer_coin = float(coin_dists[to_idx]) < float(coin_dists[from_idx]) and float(coin_dists[to_idx]) < 30.0
+        closer_item = float(item_dists[to_idx]) < float(item_dists[from_idx]) and float(item_dists[to_idx]) < 40.0
+        if better_coins or closer_coin or closer_item:
+            return True, "switched_for_coin_or_item"
+
+    return False, None
+
+
 def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
     summaries = []
     for policy in policy_order:
@@ -256,6 +306,16 @@ def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
         completed_full = sum(1 for r in runs if r["outcome"] == "timeout")
         total_actions = sum(int(r["total_actions"]) for r in runs)
         total_minutes = sum(int(r["physics_ticks"]) for r in runs) / (60 * PHYSICS_TICKS_PER_SECOND)
+        total_coins = sum(int(r.get("coins", 0)) for r in runs)
+        total_distance = sum(distances)
+        greedy_deaths = sum(int(r.get("greedy_deaths", 0)) for r in runs)
+        total_revives = sum(int(r.get("revives", 0)) for r in runs)
+        pickup_totals = {
+            f"mean_pickups_{kind.lower()}": round(
+                sum(int(r.get(f"pickups_{kind.lower()}", 0)) for r in runs) / episodes, 4
+            )
+            for kind in PICKUP_TYPES
+        }
         causes = Counter(r["collision_type"] for r in runs if r["outcome"] == "collision")
         other_causes = sum(
             count for kind, count in causes.items()
@@ -268,6 +328,13 @@ def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
             "median_distance_m": round(statistics.median(distances), 3),
             "max_distance_m": round(max(distances), 3),
             "mean_score": round(statistics.mean(scores), 2),
+            "mean_coins": round(total_coins / episodes, 3),
+            "coins_per_100m": round(total_coins * 100.0 / total_distance, 3) if total_distance else 0.0,
+            **pickup_totals,
+            "greedy_deaths": greedy_deaths,
+            "greedy_death_rate": round(greedy_deaths / episodes, 4),
+            "total_revives": total_revives,
+            "mean_revives": round(total_revives / episodes, 4),
             "survived_30s": survived_30s,
             "survived_30s_rate": round(survived_30s / episodes, 4),
             "reached_800m": reached_800m,
@@ -286,7 +353,7 @@ def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
 
 def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int,
              difficulty: str, checkpoints: dict[str, Path], force: bool = False,
-             include_rule: bool = True) -> dict:
+             include_rule: bool = True, pickup_obs: bool = True) -> dict:
     if output.exists():
         if not force:
             raise FileExistsError(f"Output directory already exists: {output}")
@@ -307,6 +374,7 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
         "duration_seconds": duration_seconds,
         "seed_start": seed_start,
         "episodes": episodes,
+        "pickup_obs": pickup_obs,
         "policies": policy_order,
         "checkpoints": records,
     }
@@ -337,13 +405,20 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                 result = run_episode(
                     runner, seed, policy, course="ENDLESS",
                     duration_seconds=duration_seconds, five_actions=True,
-                    difficulty=difficulty, decision_trace=trace,
+                    difficulty=difficulty, pickup_obs=pickup_obs, decision_trace=trace,
                 )
                 ticks = int(result["physicsTicks"])
                 distance = float(result["distanceMeters"])
                 outcome = "collision" if result["terminated"] else "timeout"
                 collision_type = result.get("collisionType") or ""
                 obs = result["observation"]
+                coins_earned = int(result.get("runCoinsEarned", 0))
+                pickups_map = result.get("pickups") or {}
+                before = list(recent)
+                greedy_death, greedy_reason = (
+                    classify_greedy_death(before, ticks, pickups_map)
+                    if result["terminated"] else (False, None)
+                )
 
                 row = {
                     "seed": seed,
@@ -355,6 +430,11 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                     "elapsed_seconds": round(ticks / PHYSICS_TICKS_PER_SECOND, 4),
                     "distance_m": round(distance, 3),
                     "score": int(result.get("score", 0)),
+                    "coins": coins_earned,
+                    "coins_per_100m": round(coins_earned * 100.0 / distance, 3) if distance > 0 else 0.0,
+                    **{f"pickups_{kind.lower()}": int(pickups_map.get(kind, 0)) for kind in PICKUP_TYPES},
+                    "greedy_deaths": int(greedy_death),
+                    "revives": int(result.get("revives", 0)),
                     "survived_30s": int(ticks >= SURVIVAL_30S_TICKS),
                     "reached_800m": int(distance >= TARGET_DISTANCE_M),
                     "end_speed_mps": round(float(obs["speed"]), 4),
@@ -386,7 +466,6 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
 
                 if result["terminated"]:
                     collision_counts[name][collision_type] += 1
-                    before = list(recent)
                     jump_diag = None
                     lane_block_diag = None
                     if collision_type == "JUMP":
@@ -423,6 +502,8 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                         "physics_ticks": ticks,
                         "elapsed_seconds": row["elapsed_seconds"],
                         "collision_type": collision_type,
+                        "greedy_death": greedy_death,
+                        "greedy_death_reason": greedy_reason,
                         "jump_diagnosis": jump_diag,
                         "lane_block_diagnosis": lane_block_diag,
                         "terminal_observation": obs,
@@ -531,6 +612,7 @@ def main():
     parser.add_argument("--skip-current", action="store_true")
     parser.add_argument("--skip-candidate-a", action="store_true")
     parser.add_argument("--skip-rule", action="store_true")
+    parser.add_argument("--no-pickup-obs", action="store_true")
     parser.add_argument("--extra-model", action="append", default=[], metavar="NAME=PATH")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
@@ -554,6 +636,7 @@ def main():
         checkpoints=checkpoints,
         force=args.force,
         include_rule=not args.skip_rule,
+        pickup_obs=not args.no_pickup_obs,
     )
 
 

@@ -1,6 +1,11 @@
 import unittest
 
-from evaluate_endless import classify_jump_failure, classify_lane_block_failure, summarize_episodes
+from evaluate_endless import (
+    classify_greedy_death,
+    classify_jump_failure,
+    classify_lane_block_failure,
+    summarize_episodes,
+)
 from runner import JUMP, KEEP, LEFT, RIGHT
 
 
@@ -177,3 +182,85 @@ class EndlessEvaluationTest(unittest.TestCase):
         self.assertEqual(late_attempted_all_blocked["collision_type"], "CONTAINER")
         self.assertTrue(late_attempted_all_blocked["attempted_switch"])
         self.assertTrue(late_attempted_all_blocked["all_three_lanes_blocked"])
+
+    def test_classify_greedy_death_and_coin_summary_fields(self):
+        empty_pickups = {k: 0 for k in ("MAGNET", "ENERGY_DRINK", "TREADMILL", "REVIVAL_CAPSULE", "RANDOM_ITEM")}
+        picked = {**empty_pickups, "MAGNET": 1}
+
+        greedy_pickup, reason_pickup = classify_greedy_death(
+            before_collision=[
+                {"tick": 100, "next_tick": 106, "action": KEEP, "pickups": empty_pickups,
+                 "observation": {"lane": 0, "speed": 22.0, "obstacleDistances": [60.0, 60.0, 60.0]},
+                 "next_observation": {"lane": 0}},
+                {"tick": 130, "next_tick": 136, "action": KEEP, "pickups": picked,
+                 "observation": {"lane": 0, "speed": 22.0, "obstacleDistances": [60.0, 5.0, 60.0]},
+                 "next_observation": {"lane": 0}},
+            ],
+            collision_tick=140,
+            terminal_pickups=picked,
+        )
+        self.assertTrue(greedy_pickup)
+        self.assertEqual(reason_pickup, "picked_up_item_within_1s")
+
+        greedy_switch, reason_switch = classify_greedy_death(
+            before_collision=[
+                {"tick": 200, "next_tick": 206, "action": RIGHT, "pickups": empty_pickups,
+                 "observation": {
+                     "lane": 0, "speed": 22.0, "obstacleDistances": [60.0, 40.0, 8.0],
+                     "pickups": {
+                         "coinCounts30m": [0, 0, 5], "coinDistances": [60.0, 60.0, 4.0],
+                         "itemDistances": [60.0, 60.0, 60.0],
+                     },
+                 },
+                 "next_observation": {"lane": 1}},
+            ],
+            collision_tick=230,
+            terminal_pickups=empty_pickups,
+        )
+        self.assertTrue(greedy_switch)
+        self.assertEqual(reason_switch, "switched_for_coin_or_item")
+
+        survival_escape, reason_escape = classify_greedy_death(
+            before_collision=[
+                {"tick": 300, "next_tick": 306, "action": RIGHT, "pickups": empty_pickups,
+                 "observation": {
+                     "lane": 0, "speed": 22.0, "obstacleDistances": [60.0, 5.0, 12.0],
+                     "pickups": {
+                         "coinCounts30m": [0, 0, 5], "coinDistances": [60.0, 60.0, 4.0],
+                         "itemDistances": [60.0, 60.0, 60.0],
+                     },
+                 },
+                 "next_observation": {"lane": 1}},
+            ],
+            collision_tick=330,
+            terminal_pickups=empty_pickups,
+        )
+        self.assertFalse(survival_escape)
+        self.assertIsNone(reason_escape)
+
+        rows = [
+            {
+                "policy": "rule", "distance_m": 200.0, "score": 300, "physics_ticks": 600,
+                "coins": 20, "pickups_magnet": 1, "pickups_energy_drink": 0,
+                "pickups_treadmill": 0, "pickups_revival_capsule": 0, "pickups_random_item": 0,
+                "greedy_deaths": 1, "revives": 0,
+                "survived_30s": 0, "reached_800m": 0, "outcome": "collision",
+                "collision_type": "CHANGE_LANE", "total_actions": 10,
+            },
+            {
+                "policy": "rule", "distance_m": 300.0, "score": 450, "physics_ticks": 900,
+                "coins": 30, "pickups_magnet": 0, "pickups_energy_drink": 1,
+                "pickups_treadmill": 0, "pickups_revival_capsule": 1, "pickups_random_item": 0,
+                "greedy_deaths": 0, "revives": 1,
+                "survived_30s": 0, "reached_800m": 0, "outcome": "collision",
+                "collision_type": "JUMP", "total_actions": 15,
+            },
+        ]
+        summary = summarize_episodes(rows, ["rule"])[0]
+        self.assertEqual(summary["mean_coins"], 25.0)
+        self.assertEqual(summary["coins_per_100m"], 10.0)
+        self.assertEqual(summary["mean_pickups_magnet"], 0.5)
+        self.assertEqual(summary["mean_pickups_revival_capsule"], 0.5)
+        self.assertEqual(summary["greedy_deaths"], 1)
+        self.assertEqual(summary["greedy_death_rate"], 0.5)
+        self.assertEqual(summary["total_revives"], 1)
