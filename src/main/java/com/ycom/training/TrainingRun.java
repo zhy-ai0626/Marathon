@@ -2,7 +2,10 @@ package com.ycom.training;
 
 import com.ycom.account.PlayerSkin;
 import com.ycom.core.Config;
+import com.ycom.core.GameMode;
 import com.ycom.core.TimeManager;
+import com.ycom.entity.GameObject;
+import com.ycom.entity.Obstacle;
 import com.ycom.entity.Player;
 import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayRecorder;
@@ -105,6 +108,40 @@ public final class TrainingRun {
                 null, null, false, 0, 0) : null;
     }
 
+    private TrainingRun(Config.Difficulty difficulty, long seed, int tickLimit, int startSpeedSeconds) {
+        Config.Difficulty diff = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
+        this.tickLimit = tickLimit;
+        this.fiveActions = true;
+        this.obstacles = null;
+        this.session = GameSession.forEndlessTraining(diff, seed, false, () -> died = true, startSpeedSeconds);
+        this.recorder = startSpeedSeconds == 0
+                ? new ReplayRecorder(seed, GameMode.ENDLESS.name(), diff.name(),
+                        TrackTheme.CLASSIC_UKIYO_E.name(), PlayerSkin.CLASSIC.id(),
+                        null, GameMode.ENDLESS_RULES_VERSION, false, 0, 0)
+                : null;
+    }
+
+    /** Creates a headless episode running real Endless v2 gameplay. */
+    public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit) {
+        return forEndless(difficulty, seed, tickLimit, 0);
+    }
+
+    /** Creates a headless Endless v2 episode starting at {@code startSpeedSeconds} on the curve. */
+    public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit, int startSpeedSeconds) {
+        if (tickLimit <= 0 || tickLimit > Replay.MAX_DURATION_TICKS) {
+            throw new IllegalArgumentException("Invalid endless episode tick limit: " + tickLimit);
+        }
+        return new TrainingRun(difficulty, seed, tickLimit, startSpeedSeconds);
+    }
+
+    public int score() {
+        return session.score();
+    }
+
+    GameSession session() {
+        return session;
+    }
+
     public Result initialState() {
         return result(0.0);
     }
@@ -152,28 +189,76 @@ public final class TrainingRun {
         Player player = session.player();
         double playerFront = player.getZ() + player.getDepth() / 2.0;
         double playerRear = player.getZ() - player.getDepth() / 2.0;
-        while (firstUpcoming < obstacles.size() && passed(obstacles.get(firstUpcoming), playerRear)) {
-            firstUpcoming++;
-        }
         List<Double> distances = new ArrayList<>(List.of(
                 OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS));
         List<String> types = fiveActions ? new ArrayList<>(List.of("NONE", "NONE", "NONE")) : List.of();
-        for (int i = firstUpcoming; i < obstacles.size(); i++) {
-            EntitySpec obstacle = obstacles.get(i);
-            double distance = Math.max(0.0, obstacle.relZ - halfDepth(obstacle.type) - playerFront);
-            if (distance >= OBSERVATION_RANGE_METERS) {
-                break;
+        if (obstacles != null) {
+            while (firstUpcoming < obstacles.size() && passed(obstacles.get(firstUpcoming), playerRear)) {
+                firstUpcoming++;
             }
-            int laneIndex = obstacle.lane - Config.MIN_LANE;
-            if (distance < distances.get(laneIndex)) {
-                distances.set(laneIndex, distance);
-                if (fiveActions) {
-                    types.set(laneIndex, obstacle.type.name());
+            for (int i = firstUpcoming; i < obstacles.size(); i++) {
+                EntitySpec obstacle = obstacles.get(i);
+                double distance = Math.max(0.0, obstacle.relZ - halfDepth(obstacle.type) - playerFront);
+                if (distance >= OBSERVATION_RANGE_METERS) {
+                    break;
+                }
+                int laneIndex = obstacle.lane - Config.MIN_LANE;
+                if (distance < distances.get(laneIndex)) {
+                    distances.set(laneIndex, distance);
+                    if (fiveActions) {
+                        types.set(laneIndex, obstacle.type.name());
+                    }
                 }
             }
+        } else {
+            observeLiveWorld(player, playerFront, playerRear, distances, types);
         }
         return new Observation(player.getX(), player.lane(), Config.BASE_SPEED * TimeManager.getWorldRate(),
                 List.copyOf(distances), player.getY(), player.isSliding(), List.copyOf(types));
+    }
+
+    private void observeLiveWorld(Player player, double playerFront, double playerRear,
+                                  List<Double> distances, List<String> types) {
+        for (GameObject obj : session.worldObjects()) {
+            if (!obj.isActive() || !(obj instanceof Obstacle obs)) {
+                continue;
+            }
+            Obstacle.AvoidMethod method = obs.avoidMethod();
+            if (method == Obstacle.AvoidMethod.RAMP) {
+                continue;
+            }
+            if (method == Obstacle.AvoidMethod.CONTAINER
+                    && player.floorY() > 0.0
+                    && obs.getZ() - obs.getDepth() / 2.0 <= playerFront) {
+                continue;
+            }
+            double halfDepth = obs.getDepth() / 2.0;
+            if (obs.getZ() + halfDepth <= playerRear) {
+                continue;
+            }
+            double distance = Math.max(0.0, obs.getZ() - halfDepth - playerFront);
+            if (distance >= OBSERVATION_RANGE_METERS) {
+                continue;
+            }
+            String mappedType = switch (method) {
+                case JUMP -> "JUMP_OBSTACLE";
+                case SLIDE -> "SLIDE_OBSTACLE";
+                case CHANGE_LANE, CONTAINER -> "LANE_BLOCK";
+                case RAMP -> "NONE";
+            };
+            double laneTolerance = Math.max(Config.LANE_WIDTH / 2.0, (obs.getWidth() + Config.PLAYER_WIDTH) / 2.0);
+            for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
+                if (Math.abs(obs.getX() - lane * Config.LANE_WIDTH) <= laneTolerance) {
+                    int laneIndex = lane - Config.MIN_LANE;
+                    if (distance < distances.get(laneIndex)) {
+                        distances.set(laneIndex, distance);
+                        if (fiveActions) {
+                            types.set(laneIndex, mappedType);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static boolean passed(EntitySpec obstacle, double playerRear) {

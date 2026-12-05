@@ -1,6 +1,8 @@
 package com.ycom.training;
 
+import com.ycom.account.PlayerSkin;
 import com.ycom.core.Config;
+import com.ycom.core.GameMode;
 import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayCodec;
 import com.ycom.replay.ScriptedInput;
@@ -8,6 +10,7 @@ import com.ycom.resource.AssetManager;
 import com.ycom.settings.GameAction;
 import com.ycom.system.GameSession;
 import com.ycom.system.RenderSystem;
+import com.ycom.theme.TrackTheme;
 import javafx.animation.AnimationTimer;
 import javafx.application.Application;
 import javafx.scene.Scene;
@@ -26,6 +29,10 @@ public final class TrainingReplayViewer extends Application {
 
     private Replay replay;
     private TrainingCourse course;
+    private boolean endlessMode;
+    private TrackTheme initialTheme = TrackTheme.CLASSIC_UKIYO_E;
+    private TrackTheme currentTheme = TrackTheme.CLASSIC_UKIYO_E;
+    private int currentZoneIndex = 0;
     private GameSession session;
     private ScriptedInput input;
     private Canvas canvas;
@@ -46,14 +53,18 @@ public final class TrainingReplayViewer extends Application {
     public void start(Stage stage) throws Exception {
         replay = ReplayCodec.fromJson(Files.readString(Path.of(getParameters().getRaw().getFirst())));
         course = replay == null ? null : TrainingCourse.fromReplayMode(replay.header().mode());
-        if (course == null || replay.header().durationTicks() <= 0
+        endlessMode = replay != null && course == null && GameMode.ENDLESS.name().equals(replay.header().mode());
+        if (replay == null || (course == null && !endlessMode)
+                || replay.header().durationTicks() <= 0
                 || replay.header().durationTicks() > Replay.MAX_DURATION_TICKS) {
-            throw new IllegalArgumentException("Expected a completed Marathon Runner AI training replay.");
+            throw new IllegalArgumentException("Expected a completed Marathon Runner AI or Endless replay.");
         }
 
         AssetManager.init();
         canvas = new Canvas(Config.LOGICAL_WIDTH / 2, Config.LOGICAL_HEIGHT / 2);
-        renderer = new RenderSystem(canvas);
+        initialTheme = TrackTheme.fromId(replay.header().theme());
+        currentTheme = initialTheme;
+        renderer = new RenderSystem(canvas, PlayerSkin.fromId(replay.header().skin()), initialTheme);
         Scene scene = new Scene(new StackPane(canvas));
         scene.setOnKeyReleased(event -> {
             if (event.getCode() == KeyCode.R) {
@@ -88,9 +99,24 @@ public final class TrainingReplayViewer extends Application {
         lastFrame = 0;
         elapsed = 0;
         jumpCommands = slideCommands = 0;
+        currentZoneIndex = 0;
+        currentTheme = initialTheme;
         var header = replay.header();
-        session = course.newSession(header.seed(), Math.max(course.tickLimit(), header.durationTicks()),
-                true, () -> died = true);
+        renderer = new RenderSystem(canvas, PlayerSkin.fromId(header.skin()), initialTheme);
+        if (course != null) {
+            session = course.newSession(header.seed(), Math.max(course.tickLimit(), header.durationTicks()),
+                    true, () -> died = true);
+        } else {
+            Config.Difficulty diff = Config.DEFAULT_DIFFICULTY;
+            try {
+                diff = Config.Difficulty.valueOf(header.difficulty());
+            } catch (IllegalArgumentException | NullPointerException ignored) {
+            }
+            boolean endlessV2 = GameMode.usesEndlessV2Rules(header.rulesVersion());
+            session = GameSession.forReplay(diff, GameMode.ENDLESS, header.seed(),
+                    header.startingCoins(), header.startingCapsules(), header.headStart(),
+                    endlessV2, () -> died = true);
+        }
         input = new ScriptedInput(replay.events());
         showTitle(stage, runningTitle());
         render();
@@ -121,20 +147,20 @@ public final class TrainingReplayViewer extends Application {
                     && session.score() == header.finalScore() && session.distanceMeters() == header.finalDistance();
             String outcome = matches ? (died ? "碰撞" : "达到时限") : "回放结果与记录不一致";
             showTitle(stage, TITLE + " · " + outcome + " · " + session.distanceMeters() + " 米 · R 重播");
-            if (course == TrainingCourse.MIXED_ACTIONS) {
+            if (course == TrainingCourse.MIXED_ACTIONS || endlessMode) {
                 var actions = session.player().verticalActions();
                 System.out.printf("Vertical actions: jumps=%d/%d slides=%d/%d/%d%n",
                         jumpCommands, actions.jumpStarts(), slideCommands, actions.slideStarts(), actions.slideExtensions());
             }
             System.out.printf("Replay finished: ticks=%d distance=%dm score=%d matched=%s%n",
                     session.ticks(), session.distanceMeters(), session.score(), matches);
-        } else if (course == TrainingCourse.MIXED_ACTIONS) {
+        } else if (course == TrainingCourse.MIXED_ACTIONS || endlessMode) {
             showTitle(stage, runningTitle());
         }
     }
 
     private void showTitle(Stage stage, String title) {
-        if (course == TrainingCourse.MIXED_ACTIONS) {
+        if (course == TrainingCourse.MIXED_ACTIONS || endlessMode) {
             var actions = session.player().verticalActions();
             title += " · 跳跃 指令/起跳 " + jumpCommands + "/" + actions.jumpStarts()
                     + " · 滑铲 指令/开始/续时 " + slideCommands + "/" + actions.slideStarts() + "/" + actions.slideExtensions();
@@ -149,10 +175,22 @@ public final class TrainingReplayViewer extends Application {
     }
 
     private void render() {
+        var snap = session.snapshot(false, false, 0);
+        if (endlessMode) {
+            int zoneIdx = Math.max(0, (int) (snap.playerZ() / Config.ENDLESS_ZONE_DISTANCE_METERS));
+            if (zoneIdx != currentZoneIndex) {
+                currentZoneIndex = zoneIdx;
+                TrackTheme nextTheme = TrackTheme.endlessZoneTheme(initialTheme, replay.header().seed(), zoneIdx);
+                if (nextTheme != currentTheme) {
+                    currentTheme = nextTheme;
+                    renderer.transitionToTheme(nextTheme, zoneIdx + 1);
+                }
+            }
+        }
         var graphics = canvas.getGraphicsContext2D();
         graphics.save();
         graphics.scale(canvas.getWidth() / Config.LOGICAL_WIDTH, canvas.getHeight() / Config.LOGICAL_HEIGHT);
-        renderer.render(session.snapshot(false, false, 0), session.particles());
+        renderer.render(snap, session.particles());
         graphics.restore();
     }
 

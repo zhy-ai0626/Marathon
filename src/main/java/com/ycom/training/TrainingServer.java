@@ -21,6 +21,7 @@ public final class TrainingServer {
     private TrainingRun run;
 
     public static void main(String[] args) throws IOException {
+        com.ycom.resource.AudioManager.setSfxMuted(true);
         try (BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
              PrintWriter output = new PrintWriter(System.out, true, StandardCharsets.UTF_8)) {
             serve(input, output);
@@ -46,7 +47,7 @@ public final class TrainingServer {
     private Map<String, Object> handle(Map<String, Object> request) {
         return switch (Json.getString(request, "command", "")) {
             case "reset" -> reset(request);
-            case "step" -> encode(activeRun().step(action(request.get("action"))));
+            case "step" -> encode(activeRun().step(action(request.get("action"))), activeRun().score());
             case "replay" -> Map.of("replay", ReplayCodec.toJson(activeRun().replay()));
             default -> throw new IllegalArgumentException("Expected command reset, step, or replay.");
         };
@@ -54,7 +55,19 @@ public final class TrainingServer {
 
     private Map<String, Object> reset(Map<String, Object> request) {
         String seed = Json.getString(request, "seed", "");
-        TrainingCourse course = TrainingCourse.valueOf(Json.getString(request, "course", "LANE_BLOCKS"));
+        String courseName = Json.getString(request, "course", "LANE_BLOCKS");
+        if ("ENDLESS".equals(courseName)) {
+            Config.Difficulty difficulty = Config.Difficulty.valueOf(
+                    Json.getString(request, "difficulty", Config.DEFAULT_DIFFICULTY.name()));
+            int startSpeedSeconds = wholeSeconds(request.getOrDefault("startSpeedSeconds", 0), "startSpeedSeconds",
+                    0, 180);
+            int tickLimit = request.containsKey("durationSeconds")
+                    ? wholeSeconds(request.get("durationSeconds"), "durationSeconds", 1, MAX_DURATION_SECONDS) * TICKS_PER_SECOND
+                    : 120 * TICKS_PER_SECOND;
+            run = TrainingRun.forEndless(difficulty, Long.parseLong(seed), tickLimit, startSpeedSeconds);
+            return encode(run.initialState(), run.score());
+        }
+        TrainingCourse course = TrainingCourse.valueOf(courseName);
         Object fiveActions = request.getOrDefault("fiveActions", false);
         if (!(fiveActions instanceof Boolean enableFiveActions)) {
             throw new IllegalArgumentException("fiveActions must be a boolean.");
@@ -65,7 +78,7 @@ public final class TrainingServer {
                 ? wholeSeconds(request.get("durationSeconds"), "durationSeconds", 1, MAX_DURATION_SECONDS) * TICKS_PER_SECOND
                 : course.tickLimit();
         run = new TrainingRun(course, Long.parseLong(seed), tickLimit, enableFiveActions, startSpeedSeconds);
-        return encode(run.initialState());
+        return encode(run.initialState(), run.score());
     }
 
     private static int wholeSeconds(Object value, String field, int min, int max) {
@@ -97,7 +110,7 @@ public final class TrainingServer {
         };
     }
 
-    private static Map<String, Object> encode(TrainingRun.Result result) {
+    private static Map<String, Object> encode(TrainingRun.Result result, int score) {
         TrainingRun.Observation obs = result.observation();
         Map<String, Object> observation = new LinkedHashMap<>();
         observation.put("x", obs.x());
@@ -111,6 +124,7 @@ public final class TrainingServer {
         reply.put("truncated", result.truncated());
         reply.put("physicsTicks", result.physicsTicks());
         reply.put("distanceMeters", result.distanceMeters());
+        reply.put("score", score);
         if (result.collisionType() != null) {
             reply.put("collisionType", result.collisionType());
         }

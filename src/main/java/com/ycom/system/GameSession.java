@@ -106,6 +106,14 @@ public class GameSession {
                 true, List.copyOf(obstacles), renderSnapshots, startSpeedSeconds, false);
     }
 
+    /** Runs a live Endless v2 session for headless AI evaluation or training. */
+    public static GameSession forEndlessTraining(Config.Difficulty difficulty, long seed,
+                                                 boolean renderSnapshots, Runnable onPlayerDied,
+                                                 int startSpeedSeconds) {
+        return new GameSession(difficulty, GameMode.ENDLESS, seed, 0, 0, false, onPlayerDied,
+                true, null, renderSnapshots, startSpeedSeconds, true);
+    }
+
     private GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules,
                         boolean headStart, Runnable onPlayerDied, boolean isolatedMissionHistory,
                         List<EntitySpec> fixedObstacles, boolean renderSnapshots, int startSpeedSeconds,
@@ -160,6 +168,16 @@ public class GameSession {
     /** The live player entity (read-only use, e.g. replay ghost sampling). */
     public com.ycom.entity.Player player() {
         return world.getPlayer();
+    }
+
+    /** Read-only view of active world objects (e.g. headless Endless observation). */
+    public List<com.ycom.entity.GameObject> worldObjects() {
+        return java.util.Collections.unmodifiableList(world.getObjects());
+    }
+
+    /** Adds an object directly to the underlying world (testing only). */
+    public void addWorldObject(com.ycom.entity.GameObject obj) {
+        world.addObject(obj);
     }
 
     /** Advances the whole simulation by one fixed physics step. */

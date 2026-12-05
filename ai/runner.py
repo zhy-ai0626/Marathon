@@ -76,7 +76,7 @@ class Runner:
         return response
 
     def reset(self, seed, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False,
-              start_speed_seconds=None):
+              start_speed_seconds=None, difficulty=None):
         fields = {"seed": str(seed), "course": course}
         if duration_seconds is not None:
             fields["durationSeconds"] = duration_seconds
@@ -84,6 +84,8 @@ class Runner:
             fields["fiveActions"] = True
         if start_speed_seconds is not None:
             fields["startSpeedSeconds"] = start_speed_seconds
+        if difficulty is not None:
+            fields["difficulty"] = difficulty
         return self._request("reset", **fields)
 
     def step(self, action):
@@ -129,12 +131,14 @@ def mixed_rule_action(observation):
 
 
 def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=None,
-                five_actions=False, decision_trace=None):
+                five_actions=False, difficulty=None, decision_trace=None):
     reset_options = {}
     if duration_seconds is not None:
         reset_options["duration_seconds"] = duration_seconds
     if five_actions:
         reset_options["five_actions"] = True
+    if difficulty is not None:
+        reset_options["difficulty"] = difficulty
     result = runner.reset(seed, course, **reset_options)
     lane_changes = ignored_edge_actions = 0
     jump_actions = slide_actions = 0
@@ -160,7 +164,7 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=
             (lane == -1 and action == LEFT) or (lane == 1 and action == RIGHT)
         )
     jump_starts = slide_starts = slide_extensions = 0
-    if course == "MIXED_ACTIONS" or five_actions:
+    if course in ("MIXED_ACTIONS", "ENDLESS") or five_actions:
         execution = result["verticalActions"]
         jump_starts = execution["jumpStarts"]
         slide_starts = execution["slideStarts"]
