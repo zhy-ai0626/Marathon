@@ -6,7 +6,7 @@ from evaluate_endless import (
     classify_lane_block_failure,
     summarize_episodes,
 )
-from runner import JUMP, KEEP, LEFT, RIGHT
+from runner import JUMP, KEEP, LEFT, RIGHT, greedy_rule_action
 
 
 class EndlessEvaluationTest(unittest.TestCase):
@@ -264,3 +264,80 @@ class EndlessEvaluationTest(unittest.TestCase):
         self.assertEqual(summary["greedy_deaths"], 1)
         self.assertEqual(summary["greedy_death_rate"], 0.5)
         self.assertEqual(summary["total_revives"], 1)
+
+    def test_greedy_rule_action_respects_safety_and_pickup_priorities(self):
+        base_obs = {
+            "x": 0.0, "lane": 0, "speed": 22.0, "y": 0.0, "sliding": False,
+            "obstacleDistances": [60.0, 60.0, 60.0],
+            "obstacleTypes": ["NONE", "NONE", "NONE"],
+            "pickups": {
+                "coinDistances": [60.0, 60.0, 60.0],
+                "coinCounts30m": [0, 0, 0],
+                "coinHigh": [False, False, False],
+                "itemDistances": [60.0, 60.0, 60.0],
+                "itemTypes": ["NONE", "NONE", "NONE"],
+                "magnetRemaining": 0.0,
+                "boostRemaining": 0.0,
+                "multiplierRemaining": 0.0,
+                "baseSpeed": 22.0,
+                "capsules": 0,
+            },
+        }
+
+        # 1. Imminent LANE_BLOCK in current lane forces escape even when current lane has coins & item.
+        blocked = {
+            **base_obs,
+            "obstacleDistances": [60.0, 5.0, 60.0],
+            "obstacleTypes": ["NONE", "LANE_BLOCK", "NONE"],
+            "pickups": {
+                **base_obs["pickups"],
+                "coinDistances": [60.0, 3.0, 60.0],
+                "coinCounts30m": [0, 8, 0],
+                "itemDistances": [60.0, 4.0, 60.0],
+                "itemTypes": ["NONE", "ENERGY_DRINK", "NONE"],
+            },
+        }
+        self.assertIn(greedy_rule_action(blocked), (LEFT, RIGHT))
+
+        # 2. Safe ENERGY_DRINK/MAGNET in lane -1 beats TREADMILL + coins in lane +1.
+        item_choice = {
+            **base_obs,
+            "pickups": {
+                **base_obs["pickups"],
+                "coinCounts30m": [0, 0, 3],
+                "coinDistances": [60.0, 60.0, 10.0],
+                "itemDistances": [12.0, 60.0, 12.0],
+                "itemTypes": ["ENERGY_DRINK", "NONE", "TREADMILL"],
+            },
+        }
+        self.assertEqual(greedy_rule_action(item_choice), LEFT)
+
+        # 3. High coin jumps only when lane is safe, not ahead of close SLIDE_OBSTACLE.
+        safe_high_coin = {
+            **base_obs,
+            "pickups": {
+                **base_obs["pickups"],
+                "coinDistances": [60.0, 4.0, 60.0],
+                "coinHigh": [False, True, False],
+            },
+        }
+        self.assertEqual(greedy_rule_action(safe_high_coin), JUMP)
+
+        unsafe_high_coin = {
+            **safe_high_coin,
+            "obstacleDistances": [60.0, 10.0, 60.0],
+            "obstacleTypes": ["NONE", "SLIDE_OBSTACLE", "NONE"],
+        }
+        self.assertNotEqual(greedy_rule_action(unsafe_high_coin), JUMP)
+
+        # 4. When magnet is active, bare coins in side lane do not trigger unnecessary lane switches.
+        magnet_on = {
+            **base_obs,
+            "pickups": {
+                **base_obs["pickups"],
+                "coinCounts30m": [5, 0, 0],
+                "coinDistances": [6.0, 60.0, 60.0],
+                "magnetRemaining": 4.0,
+            },
+        }
+        self.assertEqual(greedy_rule_action(magnet_on), KEEP)

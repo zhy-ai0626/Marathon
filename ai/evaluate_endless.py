@@ -11,7 +11,18 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 
 from dqn import load_policy
-from runner import JUMP, LEFT, PHYSICS_TICKS_PER_SECOND, RIGHT, ROOT, Runner, java_command, mixed_rule_action, run_episode
+from runner import (
+    JUMP,
+    LEFT,
+    PHYSICS_TICKS_PER_SECOND,
+    RIGHT,
+    ROOT,
+    Runner,
+    greedy_rule_action,
+    java_command,
+    mixed_rule_action,
+    run_episode,
+)
 
 
 ARTIFACTS = ROOT / "ai" / "artifacts"
@@ -353,7 +364,8 @@ def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
 
 def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int,
              difficulty: str, checkpoints: dict[str, Path], force: bool = False,
-             include_rule: bool = True, pickup_obs: bool = True) -> dict:
+             include_rule: bool = True, include_greedy_rule: bool = False,
+             pickup_obs: bool = True) -> dict:
     if output.exists():
         if not force:
             raise FileExistsError(f"Output directory already exists: {output}")
@@ -363,6 +375,8 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
     policies = {}
     if include_rule:
         policies["rule"] = mixed_rule_action
+    if include_greedy_rule:
+        policies["rule_greedy"] = greedy_rule_action
     policies.update({name: load_policy(path) for name, path in checkpoints.items()})
     policy_order = list(policies.keys())
 
@@ -457,7 +471,7 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                     replay_text = runner.replay()
                     (replays_dir / f"{seed}-{name}.replay.json").write_text(replay_text + "\n", encoding="utf-8")
 
-                if name != "rule":
+                if name not in ("rule", "rule_greedy"):
                     prev_best = best_dqn.get(name)
                     if prev_best is None or distance > prev_best[0]:
                         if replay_text is None:
@@ -510,7 +524,7 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                         "before_collision": before,
                     }, separators=(",", ":")) + "\n")
 
-                    if name != "rule":
+                    if name not in ("rule", "rule_greedy"):
                         bucket = (
                             jump_diag["bucket"] if jump_diag is not None
                             else (lane_block_diag["bucket"] if lane_block_diag is not None else None)
@@ -612,6 +626,7 @@ def main():
     parser.add_argument("--skip-current", action="store_true")
     parser.add_argument("--skip-candidate-a", action="store_true")
     parser.add_argument("--skip-rule", action="store_true")
+    parser.add_argument("--include-greedy-rule", action="store_true")
     parser.add_argument("--no-pickup-obs", action="store_true")
     parser.add_argument("--extra-model", action="append", default=[], metavar="NAME=PATH")
     parser.add_argument("--force", action="store_true")
@@ -636,6 +651,7 @@ def main():
         checkpoints=checkpoints,
         force=args.force,
         include_rule=not args.skip_rule,
+        include_greedy_rule=args.include_greedy_rule,
         pickup_obs=not args.no_pickup_obs,
     )
 

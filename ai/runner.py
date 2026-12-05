@@ -117,6 +117,15 @@ def rule_action(observation):
     return KEEP
 
 
+ITEM_GREEDY_WEIGHTS = {
+    "ENERGY_DRINK": 8.0,
+    "MAGNET": 8.0,
+    "REVIVAL_CAPSULE": 5.0,
+    "TREADMILL": 3.0,
+    "RANDOM_ITEM": 2.0,
+}
+
+
 def mixed_rule_action(observation):
     lane_index = observation["lane"] + 1
     obstacle_type = observation["obstacleTypes"][lane_index]
@@ -130,6 +139,84 @@ def mixed_rule_action(observation):
         # A late slide has enough duration left to clear the second overhead barrier.
         return SLIDE if gap <= 4.4 else KEEP
     return rule_action(observation)
+
+
+def greedy_rule_action(observation):
+    """Rule baseline that prioritizes safety first, then coins and high-value items."""
+    current = observation["lane"] + 1
+    types = observation["obstacleTypes"]
+    dists = observation["obstacleDistances"]
+    speed = observation["speed"]
+    obstacle_type = types[current]
+    gap = dists[current]
+
+    if obstacle_type in ("JUMP_OBSTACLE", "SLIDE_OBSTACLE"):
+        if gap <= 0 or observation["y"] > 1e-6 or observation["sliding"]:
+            return KEEP
+        if obstacle_type == "JUMP_OBSTACLE" and gap <= 6.0:
+            return JUMP
+        if obstacle_type == "SLIDE_OBSTACLE" and gap <= 4.4:
+            return SLIDE
+
+    lane_center = observation["lane"] * 4.0
+    remaining_lane_widths = abs(lane_center - observation["x"]) / 4.0
+    if dists[current] <= speed * (0.55 + 0.10 * remaining_lane_widths):
+        return rule_action(observation)
+
+    pickups = observation.get("pickups")
+    if pickups is None:
+        return KEEP
+
+    def is_safe_lane(target):
+        turns = abs(target - current)
+        t_type = types[target]
+        t_dist = dists[target]
+        if t_type == "LANE_BLOCK":
+            if t_dist <= speed * (0.65 + 0.18 * turns):
+                return False
+        elif t_type in ("JUMP_OBSTACLE", "SLIDE_OBSTACLE"):
+            if t_dist <= speed * (0.45 + 0.15 * turns):
+                return False
+        if turns == 2 and types[1] != "NONE" and dists[1] <= speed * 0.40:
+            return False
+        return True
+
+    safe_lanes = [lane for lane in range(3) if is_safe_lane(lane)]
+    magnet_active = pickups["magnetRemaining"] > 0.5
+    if safe_lanes:
+        def lane_score(lane):
+            coin_score = 0.0
+            if not magnet_active:
+                cdist = pickups["coinDistances"][lane]
+                coin_bonus = max(0.0, (30.0 - cdist) / 30.0) if cdist < 30.0 else 0.0
+                coin_score = float(pickups["coinCounts30m"][lane]) + coin_bonus
+            idist = pickups["itemDistances"][lane]
+            itype = pickups["itemTypes"][lane]
+            item_score = (
+                ITEM_GREEDY_WEIGHTS.get(itype, 0.0) * (1.0 + max(0.0, (35.0 - idist) / 35.0))
+                if idist <= 35.0 else 0.0
+            )
+            stay_bonus = 0.5 if lane == current else 0.0
+            return coin_score + item_score + stay_bonus
+
+        best = max(safe_lanes, key=lambda lane: (lane_score(lane), lane == current))
+    else:
+        best = current
+
+    if best != current and observation["y"] <= 1e-6 and not observation["sliding"]:
+        return LEFT if best < current else RIGHT
+
+    if (
+        pickups["coinHigh"][current]
+        and 0.5 < pickups["coinDistances"][current] <= 6.0
+        and pickups["magnetRemaining"] <= 0.1
+        and observation["y"] <= 1e-6
+        and not observation["sliding"]
+    ):
+        if obstacle_type == "NONE" or gap > speed * 0.75:
+            return JUMP
+
+    return KEEP
 
 
 def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=None,
