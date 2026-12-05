@@ -2,6 +2,7 @@ package com.ycom.state;
 
 import com.ycom.account.PlayerProfile;
 import com.ycom.core.Config;
+import com.ycom.core.GameMode;
 import com.ycom.system.InputSystem;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
@@ -18,6 +19,11 @@ public class GameOverState implements GameState {
     private int finalScore = 0;
     private boolean isWin = false;
     private boolean newHighScore = false;
+    private GameMode mode = GameMode.TARGET_RUN;
+    private int distanceMeters = 0;
+    private int survivalSeconds = 0;
+    private boolean newDistanceRecord = false;
+    private boolean newTimeRecord = false;
     private java.util.List<com.ycom.system.mission.Mission> missions = java.util.List.of();
     private int missionReward = 0;
     private double time = 0.0;
@@ -36,10 +42,20 @@ public class GameOverState implements GameState {
             this.finalScore = result.finalScore();
             this.isWin = result.isWin();
             this.newHighScore = result.newHighScore();
+            this.mode = result.mode() == null ? GameMode.TARGET_RUN : result.mode();
+            this.distanceMeters = result.distanceMeters();
+            this.survivalSeconds = result.survivalSeconds();
+            this.newDistanceRecord = result.newDistanceRecord();
+            this.newTimeRecord = result.newTimeRecord();
             this.missions = result.missions();
             this.missionReward = result.missionReward();
         } else {
             this.newHighScore = false;
+            this.mode = GameMode.TARGET_RUN;
+            this.distanceMeters = 0;
+            this.survivalSeconds = 0;
+            this.newDistanceRecord = false;
+            this.newTimeRecord = false;
             this.missions = java.util.List.of();
             this.missionReward = 0;
         }
@@ -144,7 +160,18 @@ public class GameOverState implements GameState {
         gc.setFill(isWin ? UIUtils.YELLOW : UIUtils.RED);
         gc.fillText(text, cx, cy);
 
-        if (newHighScore) {
+        if (mode == GameMode.ENDLESS) {
+            String banner = newHighScore ? "新的无尽最高分！"
+                    : (newDistanceRecord || newTimeRecord ? "刷新无尽纪录！" : null);
+            if (banner != null) {
+                gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 40));
+                gc.setStroke(UIUtils.BORDER);
+                gc.setLineWidth(6.0);
+                gc.strokeText(banner, cx, cy + 60);
+                gc.setFill(UIUtils.YELLOW);
+                gc.fillText(banner, cx, cy + 60);
+            }
+        } else if (newHighScore) {
             gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 40));
             gc.setStroke(UIUtils.BORDER);
             gc.setLineWidth(6.0);
@@ -155,9 +182,10 @@ public class GameOverState implements GameState {
     }
 
     private void drawScoreCard(GraphicsContext gc) {
-        double w = 600, h = 120;
+        boolean endless = mode == GameMode.ENDLESS;
+        double w = 600, h = endless ? 136 : 120;
         double x = Config.LOGICAL_WIDTH * 0.3 - w / 2.0;
-        double y = 350;
+        double y = endless ? 342 : 350;
 
         // Shadow
         gc.setFill(UIUtils.BORDER);
@@ -170,16 +198,26 @@ public class GameOverState implements GameState {
         gc.strokeRect(x, y, w, h);
 
         gc.setFill(UIUtils.BORDER);
-        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 48));
         gc.setTextAlign(TextAlignment.CENTER);
-        gc.fillText("得分：" + finalScore, x + w / 2.0, y + h / 2.0 + 16);
+        if (endless) {
+            gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 44));
+            gc.fillText("得分：" + finalScore, x + w / 2.0, y + 60);
+            gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 24));
+            gc.fillText(String.format("距离：%d 米   |   存活：%02d:%02d",
+                    distanceMeters, survivalSeconds / 60, survivalSeconds % 60),
+                    x + w / 2.0, y + 108);
+        } else {
+            gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 48));
+            gc.fillText("得分：" + finalScore, x + w / 2.0, y + h / 2.0 + 16);
+        }
     }
 
     private void drawStatCards(GraphicsContext gc) {
         boolean guest = !profile.isLoggedIn();
         String coins = guest ? "---" : String.valueOf(profile.coins());
         String caps = guest ? "---" : String.valueOf(profile.capsules());
-        String best = guest ? "---" : String.valueOf(profile.highScore());
+        boolean endless = mode == GameMode.ENDLESS;
+        String best = guest ? "---" : String.valueOf(endless ? profile.endlessHighScore() : profile.highScore());
 
         double w = 860, h = 80;
         double x = Config.LOGICAL_WIDTH * 0.3 - w / 2.0;
@@ -199,7 +237,8 @@ public class GameOverState implements GameState {
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 30));
         gc.setTextAlign(TextAlignment.CENTER);
         
-        String stats = String.format("金币：%s   |   胶囊：%s   |   最高分：%s", coins, caps, best);
+        String bestLabel = endless ? "无尽最佳" : "最高分";
+        String stats = String.format("金币：%s   |   胶囊：%s   |   %s：%s", coins, caps, bestLabel, best);
         gc.fillText(stats, x + w / 2.0, y + h / 2.0 + 10);
     }
 

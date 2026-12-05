@@ -12,6 +12,7 @@ public class ChunkPicker {
     private final Config.Difficulty difficulty;
     private final List<Chunk> pool;
     private final Random rand;
+    private final boolean endless;
     private final Deque<Chunk> recent = new ArrayDeque<>();
 
     public ChunkPicker(Config.Difficulty difficulty, List<Chunk> pool) {
@@ -20,19 +21,26 @@ public class ChunkPicker {
 
     /** Seeded variant for deterministic tests and the stress profile. */
     public ChunkPicker(Config.Difficulty difficulty, List<Chunk> pool, Random rand) {
+        this(difficulty, pool, rand, false);
+    }
+
+    /** Seeded variant with optional endless difficulty and budget escalation. */
+    public ChunkPicker(Config.Difficulty difficulty, List<Chunk> pool, Random rand, boolean endless) {
         this.difficulty = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
         this.pool = pool;
         this.rand = rand;
+        this.endless = endless;
     }
 
     public Chunk pick(double elapsedSeconds) {
-        double budget = DifficultyCurve.dangerBudget(difficulty, elapsedSeconds)
+        double budget = DifficultyCurve.dangerBudget(difficulty, endless, elapsedSeconds)
                 * RunDirector.chapterAt(elapsedSeconds).dangerMultiplier;
+        Config.Difficulty effective = DifficultyCurve.effectiveDifficulty(difficulty, endless, elapsedSeconds);
         List<Chunk> avail = new ArrayList<>();
         List<Integer> weights = new ArrayList<>();
         int totalWeight = 0;
         for (Chunk c : pool) {
-            if (!c.allowed.contains(difficulty)) continue;
+            if (!c.allowed.contains(effective)) continue;
             if (elapsedSeconds < c.unlockAfterSeconds) continue;
             if (recent.contains(c)) continue;
             if (danger(c) > budget) continue;

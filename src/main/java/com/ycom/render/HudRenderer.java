@@ -3,6 +3,7 @@ package com.ycom.render;
 import com.ycom.account.Account;
 import com.ycom.account.Session;
 import com.ycom.core.Config;
+import com.ycom.core.GameMode;
 import com.ycom.state.UIUtils;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
@@ -29,11 +30,22 @@ public class HudRenderer {
     }
 
     public void draw(GraphicsContext gc, com.ycom.core.PhysicsSnapshot snap) {
+        draw(gc, snap, null);
+    }
+
+    public void draw(GraphicsContext gc, com.ycom.core.PhysicsSnapshot snap, String themeLabel) {
         gc.setTextAlign(TextAlignment.LEFT);
 
-        boolean topRunVisible = Session.isLoggedIn() && Session.current().getHighScore() > 0;
-        double panelW = 440.0;
-        double panelH = topRunVisible ? 360.0 : 310.0;
+        boolean isEndless = snap.mode() == GameMode.ENDLESS;
+        int best = 0;
+        if (Session.isLoggedIn()) {
+            Account acc = Session.current();
+            best = isEndless ? acc.getEndlessHighScore() : acc.getHighScore();
+        }
+        boolean topRunVisible = best > 0;
+        int rowCount = 7 + (topRunVisible ? 1 : 0) + (isEndless ? 1 : 0);
+        double panelW = isEndless ? 470.0 : 440.0;
+        double panelH = 74.0 + (rowCount - 1) * 40.0;
         double startX = 24.0;
         double startY = 24.0;
 
@@ -53,25 +65,37 @@ public class HudRenderer {
 
         gc.setFont(HUD_FONT);
         if (topRunVisible) {
-            Account acc = Session.current();
-            int gap = acc.getHighScore() - snap.score();
+            int gap = best - snap.score();
             if (gap > 0) {
                 gc.setFill(UIUtils.BORDER);
-                gc.fillText("距最高分：" + gap, startX + 24.0, y);
+                gc.fillText((isEndless ? "距无尽纪录：" : "距最高分：") + gap, startX + 24.0, y);
             } else {
                 gc.setFill(UIUtils.RED);
-                gc.fillText("新纪录！+" + (-gap), startX + 24.0, y);
+                gc.fillText((isEndless ? "无尽新纪录！+" : "新纪录！+") + (-gap), startX + 24.0, y);
                 gc.setFill(UIUtils.BORDER);
             }
+            y += 40.0;
+        }
+
+        if (isEndless) {
+            int elapsedSec = Math.max(0, (int) Math.floor(snap.elapsedSeconds()));
+            gc.fillText(String.format("距离：%d 米   时间：%02d:%02d",
+                    (int) snap.playerZ(), elapsedSec / 60, elapsedSec % 60), startX + 24.0, y);
             y += 40.0;
         }
 
         gc.fillText("金币：" + snap.runCoins() + "（总计：" + snap.coins() + "）", startX + 24.0, y); y += 40.0;
         gc.fillText("速度：" + SPEED_FORMAT.format(snap.worldRate()), startX + 24.0, y); y += 40.0;
         gc.fillText("胶囊：" + snap.revivalCount(), startX + 24.0, y); y += 40.0;
-        gc.fillText("阶段：" + snap.chapterLabel(), startX + 24.0, y); y += 40.0;
+        String stageText = isEndless && snap.endlessTier() > 0
+                ? "阶段：" + snap.chapterLabel() + " · 强度 Lv." + snap.endlessTier()
+                : "阶段：" + snap.chapterLabel();
+        gc.fillText(stageText, startX + 24.0, y); y += 40.0;
         gc.fillText("连贯：" + SPEED_FORMAT.format(snap.flowMultiplier()) + "  " + (int) Math.round(snap.flowMeter() * 100) + "%", startX + 24.0, y); y += 40.0;
-        gc.fillText("模式：" + snap.modeLabel(), startX + 24.0, y);
+        String modeText = isEndless && themeLabel != null && !themeLabel.isBlank()
+                ? "模式：" + snap.modeLabel() + " · " + themeLabel
+                : "模式：" + snap.modeLabel();
+        gc.fillText(modeText, startX + 24.0, y);
 
         drawMissions(gc, snap.missions());
 

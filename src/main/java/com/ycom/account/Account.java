@@ -18,6 +18,9 @@ public class Account {
     private int coins;
     private int capsules;
     private int highScore;
+    private int endlessHighScore;
+    private int endlessBestDistance;
+    private int endlessBestTimeSeconds;
     private final Set<String> ownedSkins = new LinkedHashSet<>();
     private String selectedSkinId = PlayerSkin.CLASSIC.id();
     private int headStarts;
@@ -35,6 +38,9 @@ public class Account {
     public int getCoins() { return coins; }
     public int getCapsules() { return capsules; }
     public int getHighScore() { return highScore; }
+    public int getEndlessHighScore() { return endlessHighScore; }
+    public int getEndlessBestDistance() { return endlessBestDistance; }
+    public int getEndlessBestTimeSeconds() { return endlessBestTimeSeconds; }
 
     public void addCoins(int amount) {
         if (amount > 0) this.coins += amount;
@@ -118,6 +124,37 @@ public class Account {
         if (score > this.highScore) {
             this.highScore = score;
         }
+    }
+
+    public boolean tryUpdateEndlessHighScore(int score) {
+        if (score > this.endlessHighScore) {
+            this.endlessHighScore = score;
+            return true;
+        }
+        return false;
+    }
+
+    public boolean tryUpdateEndlessBestDistance(int distanceMeters) {
+        if (distanceMeters > this.endlessBestDistance) {
+            this.endlessBestDistance = distanceMeters;
+            return true;
+        }
+        return false;
+    }
+
+    public boolean tryUpdateEndlessBestTimeSeconds(int survivalSeconds) {
+        if (survivalSeconds > this.endlessBestTimeSeconds) {
+            this.endlessBestTimeSeconds = survivalSeconds;
+            return true;
+        }
+        return false;
+    }
+
+    /** Restores endless-mode personal records; used only by persistence loading. */
+    void restoreEndlessStats(int score, int distanceMeters, int survivalSeconds) {
+        this.endlessHighScore = Math.max(0, score);
+        this.endlessBestDistance = Math.max(0, distanceMeters);
+        this.endlessBestTimeSeconds = Math.max(0, survivalSeconds);
     }
 
     public boolean checkPassword(String password) {

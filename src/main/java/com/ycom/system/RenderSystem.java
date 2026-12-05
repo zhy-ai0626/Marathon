@@ -41,14 +41,18 @@ public class RenderSystem {
     private final double horizonY;
     private final Projector projector;
     private final ObstacleRenderer obstacleRenderer;
-    private final com.ycom.render.HudRenderer hudRenderer;
-    private final com.ycom.theme.TrackTheme theme;
-    private final com.ycom.theme.ThemeDefinition def;
+    private com.ycom.render.HudRenderer hudRenderer;
+    private com.ycom.theme.TrackTheme theme;
+    private com.ycom.theme.ThemeDefinition def;
     private final Camera camera = new Camera(0.0, 0.0, 0.0);
     private final List<RenderSnapshot> objectBuffer = new ArrayList<>();
     private final com.ycom.render.RendererRegistry registry = new com.ycom.render.RendererRegistry();
     private final com.ycom.account.PlayerSkin skin;
     private WritableImage backgroundCache;
+    private double transitionAlpha = 0.0;
+    private String zoneBannerText = null;
+    private double zoneBannerTimer = 0.0;
+    private long lastRenderNanos = 0L;
 
     public RenderSystem(Canvas canvas) {
         this(canvas, com.ycom.account.PlayerSkin.CLASSIC);
@@ -100,11 +104,34 @@ public class RenderSystem {
         });
     }
 
+    /** Switches the active visual biome on the FX thread with a brief veil and zone banner. */
+    public void transitionToTheme(com.ycom.theme.TrackTheme nextTheme, int zoneNumber) {
+        if (nextTheme == null || nextTheme == this.theme) {
+            return;
+        }
+        this.theme = nextTheme;
+        this.def = nextTheme.definition();
+        this.hudRenderer = new com.ycom.render.HudRenderer(this.def.hudAccent());
+        this.backgroundCache = null;
+        this.transitionAlpha = 0.65;
+        this.zoneBannerText = "区域 " + zoneNumber + " · " + nextTheme.label();
+        this.zoneBannerTimer = 2.6;
+    }
+
     public void render(com.ycom.core.PhysicsSnapshot snap, com.ycom.system.ParticleSystem particles) {
         GraphicsContext gc = canvas.getGraphicsContext2D();
         RenderFrame frame = snap.renderFrame();
         if (frame == null) return;
-        double alpha = frame.alpha(System.nanoTime());
+        long now = System.nanoTime();
+        double renderDt = lastRenderNanos == 0L ? 0.0 : Math.min(0.1, (now - lastRenderNanos) / 1_000_000_000.0);
+        lastRenderNanos = now;
+        if (transitionAlpha > 0.0) {
+            transitionAlpha = Math.max(0.0, transitionAlpha - renderDt * 1.0);
+        }
+        if (zoneBannerTimer > 0.0) {
+            zoneBannerTimer = Math.max(0.0, zoneBannerTimer - renderDt);
+        }
+        double alpha = frame.alpha(now);
         RenderSnapshot playerSnapshot = frame.player(alpha);
 
         double camX = playerSnapshot.x();
@@ -120,6 +147,9 @@ public class RenderSystem {
         if (def.tunnelRibs()) {
             drawTunnelRibs(gc, camera);
         }
+        if (theme == com.ycom.theme.TrackTheme.CYBER_HIGHWAY) {
+            drawHighwayPylons(gc, camera);
+        }
         if (def.drawScenery()) {
             drawScenery(gc, camera);
         }
@@ -127,7 +157,15 @@ public class RenderSystem {
         drawObjects(gc, frame, alpha, playerSnapshot, camera);
         drawGhost(gc, snap.ghost(), camera);
         particles.draw(gc, camX, camY, camZ, snap.particles());
-        hudRenderer.draw(gc, snap);
+        if (transitionAlpha > 0.001) {
+            Color veil = def.hudAccent();
+            gc.setFill(Color.color(veil.getRed(), veil.getGreen(), veil.getBlue(), transitionAlpha * 0.30));
+            gc.fillRect(0.0, 0.0, Config.LOGICAL_WIDTH, Config.LOGICAL_HEIGHT);
+        }
+        hudRenderer.draw(gc, snap, theme.label());
+        if (zoneBannerTimer > 0.0 && zoneBannerText != null) {
+            drawZoneBanner(gc);
+        }
     }
 
     private void drawBackground(GraphicsContext gc) {
@@ -558,16 +596,77 @@ public class RenderSystem {
         "bldg_shop", "bldg_bamboo", "bldg_pine", "bldg_kitsune", "bldg_bell"
     };
 
+    private static final String[] SHRINE_SCENERY_KEYS = {
+        "bldg_torii", "sakura", "pagoda", "bldg_lantern",
+        "bldg_kitsune", "bldg_bell", "bldg_pine"
+    };
+
+    private void drawHighwayPylons(GraphicsContext gc, Camera cam) {
+        double spacing = 45.0;
+        double wallX = Config.LANE_WIDTH * 2.3;
+        double top = 8.0;
+        double zOffset = positiveMod(cam.z, spacing);
+        gc.setStroke(def.laneLine());
+        gc.setLineWidth(4.5);
+        for (double dZ = 220.0 - zOffset; dZ > 2.0; dZ -= spacing) {
+            double scale = Config.FOCAL_LENGTH / dZ;
+            double groundY = horizonY - (0.0 - cam.y) * scale;
+            double topY = horizonY - (top - cam.y) * scale;
+            double leftX = cx + (-wallX - cam.x) * scale;
+            double rightX = cx + (wallX - cam.x) * scale;
+            double arm = 1.8 * scale;
+            gc.strokeLine(leftX, groundY, leftX, topY);
+            gc.strokeLine(leftX, topY, leftX + arm, topY);
+            gc.strokeLine(rightX, groundY, rightX, topY);
+            gc.strokeLine(rightX, topY, rightX - arm, topY);
+        }
+    }
+
+    private void drawZoneBanner(GraphicsContext gc) {
+        double alpha = zoneBannerTimer < 0.5 ? Math.max(0.0, zoneBannerTimer / 0.5) : 1.0;
+        double w = 440.0;
+        double h = 92.0;
+        double x = (Config.LOGICAL_WIDTH - w) / 2.0;
+        double y = 32.0;
+
+        gc.save();
+        gc.setGlobalAlpha(alpha);
+        gc.setFill(UIUtils.BORDER);
+        gc.fillRect(x + 6, y + 6, w, h);
+        gc.setFill(UIUtils.WHITE);
+        gc.fillRect(x, y, w, h);
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(5.0);
+        gc.strokeRect(x, y, w, h);
+
+        gc.setFill(def.hudAccent());
+        gc.fillRect(x, y, w, 34.0);
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(3.0);
+        gc.strokeRect(x, y, w, 34.0);
+
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.setFill(UIUtils.BORDER);
+        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 18));
+        gc.fillText("进入新区域", x + w / 2.0, y + 24.0);
+
+        gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 28));
+        gc.fillText(zoneBannerText, x + w / 2.0, y + 73.0);
+        gc.restore();
+        gc.setTextAlign(TextAlignment.LEFT);
+    }
+
     private void drawScenery(GraphicsContext gc, Camera cam) {
         double spacing = 50.0;
         double zOffset = positiveMod(cam.z, spacing);
+        String[] keys = theme == com.ycom.theme.TrackTheme.SUNSET_SHRINE ? SHRINE_SCENERY_KEYS : SCENERY_KEYS;
         
         for (double dZ = 220.0 - zOffset; dZ > 1.0; dZ -= spacing) {
             double worldZ = cam.z + dZ;
             int absZ = (int) Math.round(worldZ / spacing);
             
-            String keyLeft = SCENERY_KEYS[Math.abs(absZ * 7) % SCENERY_KEYS.length];
-            String keyRight = SCENERY_KEYS[Math.abs(absZ * 11) % SCENERY_KEYS.length];
+            String keyLeft = keys[Math.abs(absZ * 7) % keys.length];
+            String keyRight = keys[Math.abs(absZ * 11) % keys.length];
             
             String imgLeft = keyLeft;
             String imgRight = keyRight;

@@ -38,11 +38,16 @@ public class SpawnSystem {
     }
 
     SpawnSystem(GameWorld world, Config.Difficulty difficulty, Random rand, List<EntitySpec> fixedObstacles) {
+        this(world, difficulty, rand, fixedObstacles, false);
+    }
+
+    SpawnSystem(GameWorld world, Config.Difficulty difficulty, Random rand,
+                List<EntitySpec> fixedObstacles, boolean endless) {
         this.world = world;
         this.rand = rand;
         this.fixedObstacles = fixedObstacles == null ? null : List.copyOf(fixedObstacles);
         Config.Difficulty diff = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
-        this.scheduler = fixedObstacles == null ? new SceneScheduler(diff, rand) : null;
+        this.scheduler = fixedObstacles == null ? new SceneScheduler(diff, rand, endless) : null;
     }
 
     public void update(double playerZ) {

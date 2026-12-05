@@ -112,6 +112,19 @@ public class AccountStore {
                 .toList();
     }
 
+    /** The best {@code limit} accounts in Endless mode (score, then distance, then survival time). */
+    public static synchronized List<Account> topByEndlessHighScore(int limit) {
+        ensureLoaded();
+        return accounts.values().stream()
+                .filter(a -> a.getEndlessHighScore() > 0)
+                .sorted(Comparator.comparingInt(Account::getEndlessHighScore)
+                        .thenComparingInt(Account::getEndlessBestDistance)
+                        .thenComparingInt(Account::getEndlessBestTimeSeconds)
+                        .reversed())
+                .limit(limit)
+                .toList();
+    }
+
     private static void ensureLoaded() {
         if (!loaded) load();
     }

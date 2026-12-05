@@ -11,7 +11,8 @@ class SnapshotChannelTest {
 
     private static PhysicsSnapshot snapshot() {
         return new PhysicsSnapshot(null, 0, 0, 0, 0.0, 0, 1.0, false, false, 0.0,
-                List.of(), List.of(), List.of(), "", 0.0, 1.0, "", null);
+                List.of(), List.of(), List.of(), "", 0.0, 1.0, "", null,
+                GameMode.ENDLESS, 0.0, 1);
     }
 
     @Test

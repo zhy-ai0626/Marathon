@@ -79,7 +79,7 @@ public class InstructionState implements GameState {
                 + "按 W/上方向键跳过低障碍，\n"
                 + "按 S/下方向键滑过高障碍，\n"
                 + "按 Space 暂停，按 Esc 或 Q 返回菜单。\n"
-                + "收集金币提高分数，尽量拾取有用道具。目标是收集更多金币并冲到终点！";
+                + "收集金币与道具坚持得更久！默认为无尽模式（不设终点，速度与难度持续攀升）；可在主菜单切换目标赛或每日挑战。";
 
         double textX = x + 30.0;
         double textW = w - 60.0;

@@ -445,6 +445,124 @@ public final class ChunkLibrary {
             false, true, false
     );
 
+    public static final Chunk SLALOM_CHICANE = new Chunk(
+            "SLALOM_CHICANE",
+            MED_HARD,
+            30.0,
+            14,
+            25.0,
+            List.of(
+                    new EntitySpec(6.0, 0, EntityType.LANE_BLOCK),
+                    new EntitySpec(6.0, 1, EntityType.LANE_BLOCK),
+                    new EntitySpec(6.0, -1, EntityType.COIN),
+                    new EntitySpec(11.0, 0, EntityType.COIN),
+                    new EntitySpec(16.0, -1, EntityType.LANE_BLOCK),
+                    new EntitySpec(16.0, 1, EntityType.LANE_BLOCK),
+                    new EntitySpec(16.0, 0, EntityType.COIN),
+                    new EntitySpec(21.0, 1, EntityType.COIN),
+                    new EntitySpec(26.0, -1, EntityType.LANE_BLOCK),
+                    new EntitySpec(26.0, 0, EntityType.LANE_BLOCK),
+                    new EntitySpec(26.0, 1, EntityType.COIN)
+            ),
+            false, true, false
+    );
+
+    public static final Chunk TRIPLE_CHOICE_ROW = new Chunk(
+            "TRIPLE_CHOICE_ROW",
+            ALL_DIFF,
+            16.0,
+            18,
+            10.0,
+            buildTripleChoiceRow(),
+            false, true, false
+    );
+
+    public static final Chunk TRAIN_CANYON_HURDLES = new Chunk(
+            "TRAIN_CANYON_HURDLES",
+            MED_HARD,
+            24.0,
+            14,
+            20.0,
+            buildTrainCanyonHurdles(),
+            false, true, false
+    );
+
+    public static final Chunk SWEEPER_HURDLE_COMBO = new Chunk(
+            "SWEEPER_HURDLE_COMBO",
+            MED_HARD,
+            22.0,
+            12,
+            25.0,
+            List.of(
+                    new EntitySpec(6.0, 0, EntityType.MOVING_OBSTACLE),
+                    new EntitySpec(10.0, 0, EntityType.COIN),
+                    new EntitySpec(12.0, 0, EntityType.COIN),
+                    new EntitySpec(16.0, -1, EntityType.JUMP_OBSTACLE),
+                    new EntitySpec(16.0, 1, EntityType.SLIDE_OBSTACLE),
+                    new EntitySpec(16.0, 0, EntityType.COIN),
+                    new EntitySpec(18.0, 0, EntityType.COIN)
+            ),
+            false, true, false
+    );
+
+    public static final Chunk TWIN_RAMP_SPLIT = new Chunk(
+            "TWIN_RAMP_SPLIT",
+            MED_HARD,
+            20.0,
+            12,
+            25.0,
+            buildTwinRampSplit(),
+            false, true, false
+    );
+
+    public static final Chunk STEPPED_TRAIN_WALL = new Chunk(
+            "STEPPED_TRAIN_WALL",
+            MED_HARD,
+            30.0,
+            12,
+            35.0,
+            List.of(
+                    new EntitySpec(6.0, -1, EntityType.LANE_BLOCK),
+                    new EntitySpec(6.0, 1, EntityType.JUMP_OBSTACLE),
+                    new EntitySpec(10.0, 0, EntityType.COIN),
+                    new EntitySpec(16.0, 0, EntityType.LANE_BLOCK),
+                    new EntitySpec(16.0, -1, EntityType.SLIDE_OBSTACLE),
+                    new EntitySpec(21.0, 0, EntityType.COIN),
+                    new EntitySpec(26.0, 1, EntityType.LANE_BLOCK),
+                    new EntitySpec(26.0, 0, EntityType.JUMP_OBSTACLE)
+            ),
+            false, true, false
+    );
+
+    public static final Chunk LOW_HIGH_SPRINT = new Chunk(
+            "LOW_HIGH_SPRINT",
+            ALL_DIFF,
+            24.0,
+            16,
+            0.0,
+            buildLowHighSprint(),
+            true, true, false
+    );
+
+    public static final Chunk SWEEPER_TRAIN_GAUNTLET = new Chunk(
+            "SWEEPER_TRAIN_GAUNTLET",
+            HARD_ONLY,
+            30.0,
+            10,
+            60.0,
+            List.of(
+                    new EntitySpec(6.0, 0, EntityType.LANE_BLOCK),
+                    new EntitySpec(6.0, -1, EntityType.JUMP_OBSTACLE),
+                    new EntitySpec(6.0, 1, EntityType.SLIDE_OBSTACLE),
+                    new EntitySpec(17.0, 0, EntityType.MOVING_OBSTACLE),
+                    new EntitySpec(21.0, 0, EntityType.COIN),
+                    new EntitySpec(26.0, -1, EntityType.SLIDE_OBSTACLE),
+                    new EntitySpec(26.0, 0, EntityType.JUMP_OBSTACLE),
+                    new EntitySpec(26.0, 1, EntityType.SLIDE_OBSTACLE)
+            ),
+            false, true, false
+    );
+
     public static final List<Chunk> ALL = List.of(
             MIXED_SAFE_ROW,
             COIN_HIGHWAY_3LANE,
@@ -477,7 +595,15 @@ public final class ChunkLibrary {
             RAMP_RIDGE_RUN,
             HURDLE_RHYTHM,
             BRANCH_GATES_TRIPLE,
-            RISK_REWARD_GATE
+            RISK_REWARD_GATE,
+            SLALOM_CHICANE,
+            TRIPLE_CHOICE_ROW,
+            TRAIN_CANYON_HURDLES,
+            SWEEPER_HURDLE_COMBO,
+            TWIN_RAMP_SPLIT,
+            STEPPED_TRAIN_WALL,
+            LOW_HIGH_SPRINT,
+            SWEEPER_TRAIN_GAUNTLET
     );
 
     private static List<EntitySpec> buildCoinHighway() {
@@ -568,6 +694,54 @@ public final class ChunkLibrary {
                 list.add(new EntitySpec(6.0 + i * 2.0, lane, EntityType.COIN));
             }
         }
+        return list;
+    }
+
+    private static List<EntitySpec> buildTripleChoiceRow() {
+        List<EntitySpec> list = new ArrayList<>();
+        list.add(new EntitySpec(8.0, -1, EntityType.SLIDE_OBSTACLE));
+        addSlideLine(list, 8.0, -1);
+        list.add(new EntitySpec(8.0, 0, EntityType.JUMP_OBSTACLE));
+        addJumpArc(list, 8.0, 0);
+        list.add(new EntitySpec(8.0, 1, EntityType.CONTAINER_WITH_RAMP));
+        list.add(new EntitySpec(6.5, 1, 3.3, EntityType.COIN));
+        list.add(new EntitySpec(8.5, 1, 3.3, EntityType.COIN));
+        list.add(new EntitySpec(10.5, 1, 3.3, EntityType.COIN));
+        return list;
+    }
+
+    private static List<EntitySpec> buildTrainCanyonHurdles() {
+        List<EntitySpec> list = new ArrayList<>();
+        list.add(new EntitySpec(6.0, -1, EntityType.LANE_BLOCK));
+        list.add(new EntitySpec(6.0, 1, EntityType.LANE_BLOCK));
+        list.add(new EntitySpec(12.0, 0, EntityType.JUMP_OBSTACLE));
+        addJumpArc(list, 12.0, 0);
+        list.add(new EntitySpec(19.0, 0, EntityType.SLIDE_OBSTACLE));
+        addSlideLine(list, 19.0, 0);
+        return list;
+    }
+
+    private static List<EntitySpec> buildTwinRampSplit() {
+        List<EntitySpec> list = new ArrayList<>();
+        for (int lane : new int[]{-1, 1}) {
+            list.add(new EntitySpec(8.0, lane, EntityType.CONTAINER_WITH_RAMP));
+            list.add(new EntitySpec(6.5, lane, 3.3, EntityType.COIN));
+            list.add(new EntitySpec(8.5, lane, 3.3, EntityType.COIN));
+            list.add(new EntitySpec(10.5, lane, 3.3, EntityType.COIN));
+        }
+        list.add(new EntitySpec(10.0, 0, EntityType.SLIDE_OBSTACLE));
+        addSlideLine(list, 10.0, 0);
+        return list;
+    }
+
+    private static List<EntitySpec> buildLowHighSprint() {
+        List<EntitySpec> list = new ArrayList<>();
+        list.add(new EntitySpec(4.0, 0, EntityType.JUMP_OBSTACLE));
+        addJumpArc(list, 4.0, 0);
+        list.add(new EntitySpec(12.0, 0, EntityType.SLIDE_OBSTACLE));
+        addSlideLine(list, 12.0, 0);
+        list.add(new EntitySpec(20.0, 0, EntityType.JUMP_OBSTACLE));
+        addJumpArc(list, 20.0, 0);
         return list;
     }
 }

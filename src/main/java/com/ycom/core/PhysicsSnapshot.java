@@ -23,5 +23,8 @@ public record PhysicsSnapshot(
     double flowMeter,
     double flowMultiplier,
     String modeLabel,
-    com.ycom.replay.GhostTrace.Sample ghost
+    com.ycom.replay.GhostTrace.Sample ghost,
+    GameMode mode,
+    double elapsedSeconds,
+    int endlessTier
 ) {}

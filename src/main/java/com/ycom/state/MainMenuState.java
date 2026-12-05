@@ -24,7 +24,7 @@ public class MainMenuState implements GameState {
     private final InputSystem input;
 
     private double time = 0.0;
-    private com.ycom.core.GameMode selectedMode = com.ycom.core.GameMode.TARGET_RUN;
+    private com.ycom.core.GameMode selectedMode = com.ycom.core.GameMode.ENDLESS;
     private DailySeed.Challenge displayedChallenge;
 
     public MainMenuState(GameStateManager gsm, Canvas canvas, InputSystem input) {
@@ -110,9 +110,52 @@ public class MainMenuState implements GameState {
         drawUserInfo(gc);
         if (dailyNow != null) {
             drawDailyInfo(gc, dailyNow, displayedChallenge);
+        } else if (selectedMode == com.ycom.core.GameMode.ENDLESS) {
+            drawEndlessInfo(gc);
         }
 
         gc.setTextAlign(TextAlignment.LEFT);
+    }
+
+    /** Endless mode card: highlights no-finish-line rule and personal endless bests. */
+    private void drawEndlessInfo(GraphicsContext gc) {
+        double w = 640, h = 210;
+        double x = Config.LOGICAL_WIDTH - w - 40;
+        double y = 430;
+
+        gc.setFill(UIUtils.BORDER);
+        gc.fillRect(x + 8, y + 8, w, h);
+        gc.setFill(UIUtils.WHITE);
+        gc.fillRect(x, y, w, h);
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(5.0);
+        gc.strokeRect(x, y, w, h);
+
+        double cx = x + w / 2.0;
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.setFill(UIUtils.BORDER);
+        gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 28));
+        gc.fillText("无尽模式  ·  不设终点", cx, y + 50);
+
+        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 22));
+        gc.fillText("每 800 米切换新地图 · 障碍与速度持续升级", cx, y + 98);
+
+        String bestLine;
+        if (Session.isGuest()) {
+            bestLine = "登录后可保存无尽纪录并冲击无尽榜";
+        } else {
+            Account acc = Session.current();
+            if (acc.getEndlessHighScore() > 0) {
+                int sec = acc.getEndlessBestTimeSeconds();
+                bestLine = String.format("最佳：%d 分  |  %d 米  |  %02d:%02d",
+                        acc.getEndlessHighScore(), acc.getEndlessBestDistance(), sec / 60, sec % 60);
+            } else {
+                bestLine = "还没有无尽模式记录，开始你的第一局吧";
+            }
+        }
+        gc.fillText(bestLine, cx, y + 148);
+        gc.setFont(Font.font("Arial", FontWeight.BOLD, 18));
+        gc.fillText("成绩独立计入无尽榜（可在右上角切换其他模式）", cx, y + 186);
     }
 
     /** Today's challenge card: UTC date, time until reset, and today's personal best. */

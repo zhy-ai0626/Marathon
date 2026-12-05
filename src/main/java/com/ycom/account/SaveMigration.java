@@ -39,7 +39,7 @@ import java.util.Map;
  */
 public final class SaveMigration {
 
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     static final String JSON_FILE = "accounts.json";
     static final String JSON_BACKUP = "accounts.json.bak";
     static final String JSON_CORRUPT = "accounts.json.corrupt";
@@ -208,6 +208,9 @@ public final class SaveMigration {
             obj.put("coins", a.getCoins());
             obj.put("capsules", a.getCapsules());
             obj.put("highScore", a.getHighScore());
+            obj.put("endlessHighScore", a.getEndlessHighScore());
+            obj.put("endlessBestDistance", a.getEndlessBestDistance());
+            obj.put("endlessBestTimeSeconds", a.getEndlessBestTimeSeconds());
             List<Object> skins = new ArrayList<>();
             String csv = a.ownedSkinsCsv();
             if (!csv.isEmpty()) {
@@ -250,6 +253,10 @@ public final class SaveMigration {
         acc.restoreExtras(csv.toString(),
                 Json.getString(obj, "selectedSkin", PlayerSkin.CLASSIC.id()),
                 Json.getInt(obj, "headStarts", 0));
+        acc.restoreEndlessStats(
+                Json.getInt(obj, "endlessHighScore", 0),
+                Json.getInt(obj, "endlessBestDistance", 0),
+                Json.getInt(obj, "endlessBestTimeSeconds", 0));
         return acc;
     }
 }

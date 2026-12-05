@@ -6,6 +6,7 @@ public class TimeManager {
     private static double audioRate = Config.BASE_TIME_SCALE;
     private static double elapsedTime = 0.0;
     private static int startSpeedSeconds;
+    private static boolean endlessScaling = false;
     private static Config.Difficulty difficulty = Config.DEFAULT_DIFFICULTY;
 
     public static void init() {
@@ -15,10 +16,10 @@ public class TimeManager {
     public static void update(double dt) {
         elapsedTime += dt;
 
-        difficultyTimeScale = DifficultyCurve.timeScale(difficulty, elapsedTime + startSpeedSeconds);
+        difficultyTimeScale = DifficultyCurve.timeScale(difficulty, endlessScaling, elapsedTime + startSpeedSeconds);
 
         if (!isBoostActive()) {
-            audioRate = difficultyTimeScale;
+            audioRate = clamp(difficultyTimeScale, 0.1, Config.MAX_BGM_RATE);
         }
     }
 
@@ -27,7 +28,14 @@ public class TimeManager {
     }
 
     public static double getWorldRate() {
-        return boostWorldRate > 0.0 ? boostWorldRate : difficultyTimeScale;
+        if (boostWorldRate <= 0.0) {
+            return difficultyTimeScale;
+        }
+        if (difficultyTimeScale <= Config.MAX_TIME_SCALE) {
+            return boostWorldRate;
+        }
+        return Math.min(Config.ENDLESS_MAX_BOOST_WORLD_RATE,
+                Math.max(boostWorldRate, difficultyTimeScale * Config.ENDLESS_BOOST_MULTIPLIER));
     }
 
     public static double getDifficultyTimeScale() {
@@ -51,12 +59,16 @@ public class TimeManager {
             return;
         }
         boostWorldRate = clamp(worldRate, 0.0, Config.BOOST_WORLD_RATE);
-        audioRate = clamp(bgmRate, 0.0, Config.BOOST_BGM_RATE);
+        if (difficultyTimeScale > Config.MAX_TIME_SCALE) {
+            audioRate = clamp(Math.max(bgmRate, difficultyTimeScale), 0.1, Config.MAX_BGM_RATE);
+        } else {
+            audioRate = clamp(bgmRate, 0.0, Config.BOOST_BGM_RATE);
+        }
     }
 
     public static void clearBoost() {
         boostWorldRate = 0.0;
-        audioRate = difficultyTimeScale;
+        audioRate = clamp(difficultyTimeScale, 0.1, Config.MAX_BGM_RATE);
     }
 
     public static double getBoostRemaining() {
@@ -72,16 +84,22 @@ public class TimeManager {
     }
 
     public static void reset(Config.Difficulty selectedDifficulty) {
-        reset(selectedDifficulty, 0);
+        reset(selectedDifficulty, false, 0);
     }
 
     /** Starts further along the speed curve while the simulation clock starts at zero. */
     public static void reset(Config.Difficulty selectedDifficulty, int speedOffsetSeconds) {
+        reset(selectedDifficulty, false, speedOffsetSeconds);
+    }
+
+    /** Resets time scaling with optional endless overtime progression. */
+    public static void reset(Config.Difficulty selectedDifficulty, boolean endless, int speedOffsetSeconds) {
         difficulty = selectedDifficulty == null ? Config.DEFAULT_DIFFICULTY : selectedDifficulty;
+        endlessScaling = endless;
         startSpeedSeconds = speedOffsetSeconds;
-        difficultyTimeScale = DifficultyCurve.timeScale(difficulty, startSpeedSeconds);
+        difficultyTimeScale = DifficultyCurve.timeScale(difficulty, endlessScaling, startSpeedSeconds);
         boostWorldRate = 0.0;
-        audioRate = difficultyTimeScale;
+        audioRate = clamp(difficultyTimeScale, 0.1, Config.MAX_BGM_RATE);
         elapsedTime = 0.0;
     }
 

@@ -58,11 +58,16 @@ public final class ReplayPlayer {
         AudioManager.setSfxMuted(true);
         try {
             TrainingCourse trainingCourse = TrainingCourse.fromReplayMode(h.mode());
-            GameSession sim = trainingCourse == null
-                    ? new GameSession(parseDifficulty(h.difficulty()), parseMode(h.mode()), h.seed(),
-                            h.startingCoins(), h.startingCapsules(), h.headStart(), () -> died.set(true), true)
-                    : trainingCourse.newSession(h.seed(), Math.max(trainingCourse.tickLimit(), limit),
-                            false, () -> died.set(true));
+            GameSession sim;
+            if (trainingCourse == null) {
+                GameMode mode = parseMode(h.mode());
+                boolean endlessV2 = mode == GameMode.ENDLESS && GameMode.usesEndlessV2Rules(h.rulesVersion());
+                sim = GameSession.forReplay(parseDifficulty(h.difficulty()), mode, h.seed(),
+                        h.startingCoins(), h.startingCapsules(), h.headStart(), endlessV2, () -> died.set(true));
+            } else {
+                sim = trainingCourse.newSession(h.seed(), Math.max(trainingCourse.tickLimit(), limit),
+                        false, () -> died.set(true));
+            }
             int t = 0;
             for (; t < limit; t++) {
                 Replay.Action revive = revives.get(t);

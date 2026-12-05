@@ -166,4 +166,44 @@ class SaveMigrationTest {
         assertEquals(2, reloaded.getHeadStarts());
         assertTrue(reloaded.checkPassword("secret123"));
     }
+
+    @Test
+    void v1AccountsJsonLoadsWithZeroEndlessStatsAndUpgradesOnSave() throws Exception {
+        String v1Json = """
+                {
+                  "schemaVersion": 1,
+                  "accounts": [
+                    {
+                      "username": "legacyv1",
+                      "passwordHash": "hashv1",
+                      "coins": 80,
+                      "capsules": 1,
+                      "highScore": 6400,
+                      "ownedSkins": [],
+                      "selectedSkin": "classic",
+                      "headStarts": 0
+                    }
+                  ]
+                }
+                """;
+        Files.writeString(migration.jsonFile(), v1Json, StandardCharsets.UTF_8);
+
+        List<Account> loaded = migration.loadAccounts();
+        assertEquals(1, loaded.size());
+        Account a = loaded.get(0);
+        assertEquals(6400, a.getHighScore());
+        assertEquals(0, a.getEndlessHighScore());
+        assertEquals(0, a.getEndlessBestDistance());
+        assertEquals(0, a.getEndlessBestTimeSeconds());
+
+        a.tryUpdateEndlessHighScore(12345);
+        a.tryUpdateEndlessBestDistance(4200);
+        a.tryUpdateEndlessBestTimeSeconds(185);
+        migration.saveAccounts(List.of(a));
+
+        Account upgraded = migration.loadAccounts().get(0);
+        assertEquals(12345, upgraded.getEndlessHighScore());
+        assertEquals(4200, upgraded.getEndlessBestDistance());
+        assertEquals(185, upgraded.getEndlessBestTimeSeconds());
+    }
 }

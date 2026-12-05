@@ -157,4 +157,70 @@ public final class SceneLibrary {
             COIN_PARADISE,
             BOSS_GAUNTLET
     );
+
+    public static final Scene SWEEPER_ZONE = new Scene(
+            "SWEEPER_ZONE",
+            MED_HARD,
+            20.0,
+            List.of(
+                    ChunkLibrary.SWEEPER_GATE,
+                    ChunkLibrary.SWEEPER_COIN_RUSH,
+                    ChunkLibrary.SWEEPER_HURDLE_COMBO
+            )
+    );
+
+    public static final Scene ELEVATED_EXPRESS = new Scene(
+            "ELEVATED_EXPRESS",
+            ALL_DIFF,
+            10.0,
+            List.of(
+                    ChunkLibrary.RAMP_RIDGE_RUN,
+                    ChunkLibrary.TWIN_RAMP_SPLIT,
+                    ChunkLibrary.TRIPLE_CHOICE_ROW
+            )
+    );
+
+    public static final Scene CANYON_SLALOM = new Scene(
+            "CANYON_SLALOM",
+            MED_HARD,
+            25.0,
+            List.of(
+                    ChunkLibrary.SLALOM_CHICANE,
+                    ChunkLibrary.TRAIN_CANYON_HURDLES,
+                    ChunkLibrary.STEPPED_TRAIN_WALL
+            )
+    );
+
+    public static final Scene RHYTHM_ARENA = new Scene(
+            "RHYTHM_ARENA",
+            ALL_DIFF,
+            0.0,
+            List.of(
+                    ChunkLibrary.HURDLE_RHYTHM,
+                    ChunkLibrary.BRANCH_GATES_TRIPLE,
+                    ChunkLibrary.LOW_HIGH_SPRINT,
+                    ChunkLibrary.RISK_REWARD_GATE
+            )
+    );
+
+    public static final Scene ENDLESS_OVERDRIVE = new Scene(
+            "ENDLESS_OVERDRIVE",
+            HARD_ONLY,
+            60.0,
+            List.of(
+                    ChunkLibrary.DOUBLE_SWEEPER,
+                    ChunkLibrary.SWEEPER_TRAIN_GAUNTLET,
+                    ChunkLibrary.OBSTACLE_GAUNTLET,
+                    ChunkLibrary.SLALOM_CHICANE
+            )
+    );
+
+    /** Extra Endless-only scenes mixing sweepers, elevated ramps, and asymmetric gates. */
+    public static final List<Scene> ENDLESS_SCENES = List.of(
+            SWEEPER_ZONE,
+            ELEVATED_EXPRESS,
+            CANYON_SLALOM,
+            RHYTHM_ARENA,
+            ENDLESS_OVERDRIVE
+    );
 }

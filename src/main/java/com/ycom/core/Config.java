@@ -16,6 +16,23 @@ public class Config {
     public static final double BASE_TIME_SCALE = 1.0;
     // 游戏最大时间缩放倍率，限制游戏不会无限制变快
     public static final double MAX_TIME_SCALE = 1.75;
+    // 无尽模式最大时间缩放倍率（保证物理横移与判定的稳定性上限）
+    public static final double ENDLESS_MAX_TIME_SCALE = 2.80;
+    // 无尽模式超限加速幅度与半衰期（对数渐进）
+    public static final double ENDLESS_OVERTIME_SCALE = 0.35;
+    public static final double ENDLESS_OVERTIME_HALF_LIFE_SECONDS = 60.0;
+    // 无尽模式超限危险度预算增长幅度、半衰期与上限
+    public static final double ENDLESS_OVERTIME_BUDGET_SCALE = 0.25;
+    public static final double ENDLESS_OVERTIME_BUDGET_HALF_LIFE_SECONDS = 90.0;
+    public static final double ENDLESS_MAX_DANGER_BUDGET = 1.80;
+    // 无尽模式场景块之间的最小填充块数与强度提升周期（秒）
+    public static final int ENDLESS_MIN_FILLER_CHUNKS = 3;
+    public static final double ENDLESS_TIER_INTERVAL_SECONDS = 60.0;
+    public static final double ENDLESS_ZONE_DISTANCE_METERS = 800.0;
+    // 无尽模式高倍速下冲刺道具倍率与上限、BGM最大播放倍率
+    public static final double ENDLESS_BOOST_MULTIPLIER = 1.15;
+    public static final double ENDLESS_MAX_BOOST_WORLD_RATE = 3.20;
+    public static final double MAX_BGM_RATE = 2.00;
     // 难度随时间增加的时间间隔（秒），即每隔多久增加一次游戏速度
     public static final double TIME_SCALE_STEP_INTERVAL = 8.0;
     // 每次难度增加时，时间缩放倍率的增量

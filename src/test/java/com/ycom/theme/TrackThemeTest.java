@@ -80,4 +80,36 @@ class TrackThemeTest {
         assertEquals(ThemeDefinition.Silhouette.PEAKS, classic.silhouette());
         assertEquals(0.0, classic.fogStrength());
     }
+
+    @Test
+    void endlessZoneThemeVisitsEveryBiomeBeforeRepeatingAndIsDeterministic() {
+        int count = TrackTheme.values().length;
+        assertTrue(count >= 5, "expected at least 5 track themes");
+
+        for (TrackTheme start : TrackTheme.values()) {
+            assertEquals(start, TrackTheme.endlessZoneTheme(start, 20261202L, 0));
+            java.util.Set<TrackTheme> visited = java.util.EnumSet.noneOf(TrackTheme.class);
+            TrackTheme prev = null;
+            for (int zone = 0; zone < count; zone++) {
+                TrackTheme picked = TrackTheme.endlessZoneTheme(start, 20261202L, zone);
+                assertEquals(picked, TrackTheme.endlessZoneTheme(start, 20261202L, zone));
+                assertFalse(picked == prev, "consecutive zones must not repeat the same theme");
+                visited.add(picked);
+                prev = picked;
+            }
+            assertEquals(count, visited.size(), "must visit every theme before repeating");
+            assertEquals(start, TrackTheme.endlessZoneTheme(start, 20261202L, count));
+        }
+
+        // Different seeds should vary the rotation order after zone 0.
+        boolean anyDiff = false;
+        for (int zone = 1; zone < count; zone++) {
+            if (TrackTheme.endlessZoneTheme(TrackTheme.CLASSIC_UKIYO_E, 1L, zone)
+                    != TrackTheme.endlessZoneTheme(TrackTheme.CLASSIC_UKIYO_E, 99999L, zone)) {
+                anyDiff = true;
+                break;
+            }
+        }
+        assertTrue(anyDiff, "different seeds should vary endless biome order");
+    }
 }

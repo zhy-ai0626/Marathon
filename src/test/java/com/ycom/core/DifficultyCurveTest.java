@@ -75,4 +75,48 @@ class DifficultyCurveTest {
         assertEquals(atStart + DifficultyCurve.BUDGET_GROWTH_AMOUNT, atFull, 1e-9);
         assertEquals(atFull, atLate, 1e-9);
     }
+
+    @Test
+    void endlessTimeScaleExceedsStandardCapMonotonicallyAndCapsAtEndlessMax() {
+        for (Config.Difficulty d : Config.Difficulty.values()) {
+            double prev = DifficultyCurve.timeScale(d, true, 0.0);
+            assertEquals(DifficultyCurve.timeScale(d, 0.0), prev, 1e-9);
+            for (double t = 5.0; t <= 1200.0; t += 5.0) {
+                double cur = DifficultyCurve.timeScale(d, true, t);
+                assertTrue(cur >= prev, "endless timeScale must not decrease at t=" + t);
+                prev = cur;
+            }
+            assertTrue(prev > Config.MAX_TIME_SCALE, "endless must exceed standard cap for " + d);
+            assertTrue(prev <= Config.ENDLESS_MAX_TIME_SCALE + 1e-9);
+            assertEquals(Config.ENDLESS_MAX_TIME_SCALE, DifficultyCurve.timeScale(d, true, 1e6), 1e-9);
+        }
+    }
+
+    @Test
+    void endlessDangerBudgetContinuesGrowingPast120Seconds() {
+        Config.Difficulty d = Config.Difficulty.MEDIUM;
+        double atStandardCap = DifficultyCurve.dangerBudget(d, true, DifficultyCurve.BUDGET_GROWTH_SECONDS);
+        assertEquals(DifficultyCurve.dangerBudget(d, DifficultyCurve.BUDGET_GROWTH_SECONDS), atStandardCap, 1e-9);
+        double at300s = DifficultyCurve.dangerBudget(d, true, 300.0);
+        double at600s = DifficultyCurve.dangerBudget(d, true, 600.0);
+        assertTrue(at300s > atStandardCap);
+        assertTrue(at600s > at300s);
+        assertTrue(DifficultyCurve.dangerBudget(d, true, 1e6) <= Config.ENDLESS_MAX_DANGER_BUDGET + 1e-9);
+    }
+
+    @Test
+    void effectiveDifficultyAndFillerScalingFollowEndlessRules() {
+        assertEquals(Config.Difficulty.EASY, DifficultyCurve.effectiveDifficulty(Config.Difficulty.EASY, false, 300.0));
+        assertEquals(Config.Difficulty.MEDIUM, DifficultyCurve.effectiveDifficulty(Config.Difficulty.EASY, true, 120.0));
+        assertEquals(Config.Difficulty.HARD, DifficultyCurve.effectiveDifficulty(Config.Difficulty.EASY, true, 240.0));
+        assertEquals(Config.Difficulty.HARD, DifficultyCurve.effectiveDifficulty(Config.Difficulty.MEDIUM, true, 180.0));
+
+        assertEquals(Config.FILLER_CHUNKS_PER_SCENE_BLOCK, DifficultyCurve.fillerChunksBetweenScenes(false, 600.0));
+        assertEquals(Config.FILLER_CHUNKS_PER_SCENE_BLOCK, DifficultyCurve.fillerChunksBetweenScenes(true, 0.0));
+        assertEquals(Config.ENDLESS_MIN_FILLER_CHUNKS, DifficultyCurve.fillerChunksBetweenScenes(true, 600.0));
+
+        assertEquals(1, DifficultyCurve.endlessTier(0.0));
+        assertEquals(2, DifficultyCurve.endlessTier(60.0));
+        assertEquals(3, DifficultyCurve.endlessTier(120.0));
+    }
 }

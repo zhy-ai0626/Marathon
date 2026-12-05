@@ -48,7 +48,7 @@ public class PlayingState implements GameState {
     private GameSession session;
     private RenderSystem renderSystem;
     private Config.Difficulty currentDifficulty = Config.DEFAULT_DIFFICULTY;
-    private GameMode currentMode = GameMode.TARGET_RUN;
+    private GameMode currentMode = GameMode.ENDLESS;
     private DailySeed.Challenge dailyChallenge;
     private boolean awaitingRevival = false;
     private boolean settled = false;
@@ -59,6 +59,8 @@ public class PlayingState implements GameState {
     private GhostTrace ghostTrace;
     private volatile Replay lastReplay;
     private com.ycom.theme.TrackTheme currentTheme = com.ycom.theme.TrackTheme.CLASSIC_UKIYO_E;
+    private com.ycom.theme.TrackTheme initialTheme = com.ycom.theme.TrackTheme.CLASSIC_UKIYO_E;
+    private int currentZoneIndex = 0;
 
     // 死亡升天动画（时序逻辑在 DeathSequence，可脱离 JavaFX 测试）
     private final DeathSequence deathSequence = new DeathSequence();
@@ -102,7 +104,7 @@ public class PlayingState implements GameState {
 
     private void resetGame(Config.Difficulty difficulty, GameMode mode, Replay ghostReplay) {
         currentDifficulty = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
-        currentMode = mode == null ? GameMode.TARGET_RUN : mode;
+        currentMode = mode == null ? GameMode.ENDLESS : mode;
         dailyChallenge = null;
         if (currentMode == GameMode.DAILY) {
             if (ghostReplay != null) {
@@ -119,22 +121,33 @@ public class PlayingState implements GameState {
         currentTheme = dailyChallenge != null
                 ? com.ycom.theme.TrackTheme.dailyTheme(dailyChallenge.seed())
                 : com.ycom.theme.TrackTheme.fromId(com.ycom.settings.SettingsService.get().selectedTheme);
+        initialTheme = currentTheme;
+        currentZoneIndex = 0;
         AudioManager.setThemeBgm(currentTheme.definition().bgmFile());
         renderSystem = new RenderSystem(canvas, profile.selectedSkin(), currentTheme);
         boolean headStart = profile.tryConsumeHeadStart();
+        String runRulesVersion = null;
         if (dailyChallenge != null) {
+            runRulesVersion = dailyChallenge.rulesVersion();
             session = new GameSession(currentDifficulty, currentMode, dailyChallenge.seed(),
                     profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
         } else if (ghostReplay != null) {
+            runRulesVersion = currentMode == GameMode.ENDLESS
+                    ? ghostReplay.header().rulesVersion()
+                    : null;
+            boolean endlessV2 = currentMode != GameMode.ENDLESS || GameMode.usesEndlessV2Rules(runRulesVersion);
             session = new GameSession(currentDifficulty, currentMode, ghostReplay.header().seed(),
-                    profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
+                    profile.coins(), profile.capsules(), headStart, this::onPlayerDied, false, endlessV2);
         } else {
+            if (currentMode == GameMode.ENDLESS) {
+                runRulesVersion = GameMode.ENDLESS_RULES_VERSION;
+            }
             session = new GameSession(currentDifficulty, currentMode, profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
         }
         recorder = new ReplayRecorder(session.seed(), currentMode.name(),
                 currentDifficulty.name(), currentTheme.name(), profile.selectedSkin().id(),
                 dailyChallenge == null ? null : dailyChallenge.date().toString(),
-                dailyChallenge == null ? null : dailyChallenge.rulesVersion(),
+                runRulesVersion,
                 headStart, profile.coins(), profile.capsules());
         currentSeed = session.seed();
         sessionId = SESSION_IDS.incrementAndGet();
@@ -235,7 +248,9 @@ public class PlayingState implements GameState {
     private void finishRun(boolean win) {
         PlayerProfile.RunSettlement settlement = settleOnce();
         pendingResult = new GameResult(session.score(), win, settlement.newHighScore(),
-                session.missions(), session.missionRewardCoins());
+                session.missions(), session.missionRewardCoins(),
+                currentMode, session.distanceMeters(), session.survivalSeconds(),
+                settlement.newDistanceRecord(), settlement.newTimeRecord());
         AudioManager.stopBGM();
         AudioManager.playSfx(win ? "win" : "ascension");
         deathSequence.begin(win);
@@ -299,6 +314,13 @@ public class PlayingState implements GameState {
         saveReplay();
         if (dailyChallenge != null) {
             return settleDailyRun();
+        }
+        if (currentMode == GameMode.ENDLESS) {
+            return profile.settleEndlessRun(session.score(),
+                    session.distanceMeters(),
+                    session.survivalSeconds(),
+                    session.coins() + session.missionRewardCoins(),
+                    session.capsules());
         }
         // Mission rewards are paid on top of the wallet at settlement time.
         return profile.settleRun(session.score(),
@@ -378,6 +400,19 @@ public class PlayingState implements GameState {
         com.ycom.core.PhysicsSnapshot snap = snapshots.latest(sessionId);
         if (snap == null) return;
         if (renderSystem != null && session != null) {
+            if (snap.mode() == GameMode.ENDLESS) {
+                int zoneIdx = Math.max(0, (int) (snap.playerZ() / Config.ENDLESS_ZONE_DISTANCE_METERS));
+                if (zoneIdx != currentZoneIndex) {
+                    currentZoneIndex = zoneIdx;
+                    com.ycom.theme.TrackTheme nextTheme = com.ycom.theme.TrackTheme.endlessZoneTheme(
+                            initialTheme, currentSeed, zoneIdx);
+                    if (nextTheme != currentTheme) {
+                        currentTheme = nextTheme;
+                        renderSystem.transitionToTheme(nextTheme, zoneIdx + 1);
+                        AudioManager.setThemeBgm(nextTheme.definition().bgmFile());
+                    }
+                }
+            }
             renderSystem.render(snap, session.particles());
         }
 

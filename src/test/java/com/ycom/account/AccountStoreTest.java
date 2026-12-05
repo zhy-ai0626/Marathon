@@ -159,4 +159,62 @@ class AccountStoreTest {
         assertEquals(4200, reloaded.getHighScore());
         assertEquals(77, reloaded.getCoins());
     }
+
+    @Test
+    void endlessStatsPersistAndRankIndependentlyFromTargetRun() {
+        Account alice = AccountStore.register("alice", "secret123");
+        alice.tryUpdateHighScore(9999);
+        alice.tryUpdateEndlessHighScore(5000);
+        alice.tryUpdateEndlessBestDistance(1800);
+        alice.tryUpdateEndlessBestTimeSeconds(95);
+
+        Account bob = AccountStore.register("bob", "secret123");
+        bob.tryUpdateEndlessHighScore(8200);
+        bob.tryUpdateEndlessBestDistance(3100);
+        bob.tryUpdateEndlessBestTimeSeconds(160);
+
+        Account carol = AccountStore.register("carol", "secret123");
+        carol.tryUpdateEndlessHighScore(8200);
+        carol.tryUpdateEndlessBestDistance(3400);
+        carol.tryUpdateEndlessBestTimeSeconds(150);
+
+        AccountStore.save();
+        AccountStore.load();
+
+        List<Account> endlessTop = AccountStore.topByEndlessHighScore(10);
+        assertEquals(3, endlessTop.size());
+        assertEquals("carol", endlessTop.get(0).getUsername());
+        assertEquals("bob", endlessTop.get(1).getUsername());
+        assertEquals("alice", endlessTop.get(2).getUsername());
+
+        List<Account> targetTop = AccountStore.topByHighScore(10);
+        assertEquals(1, targetTop.size());
+        assertEquals("alice", targetTop.get(0).getUsername());
+
+        Account reloadedBob = AccountStore.authenticate("bob", "secret123");
+        assertNotNull(reloadedBob);
+        assertEquals(0, reloadedBob.getHighScore());
+        assertEquals(8200, reloadedBob.getEndlessHighScore());
+        assertEquals(3100, reloadedBob.getEndlessBestDistance());
+        assertEquals(160, reloadedBob.getEndlessBestTimeSeconds());
+    }
+
+    @Test
+    void playerProfileSettleEndlessRunUpdatesEndlessOnly() {
+        Account acc = AccountStore.register("dana", "secret123");
+        Session.login(acc);
+        try {
+            PlayerProfile profile = new PlayerProfile();
+            PlayerProfile.RunSettlement first = profile.settleEndlessRun(4500, 1200, 75, 120, 2);
+            assertTrue(first.newHighScore());
+            assertTrue(first.newDistanceRecord());
+            assertTrue(first.newTimeRecord());
+            assertEquals(0, profile.highScore(), "endless settlement must not alter target high score");
+            assertEquals(4500, profile.endlessHighScore());
+            assertEquals(1200, profile.endlessBestDistance());
+            assertEquals(75, profile.endlessBestTimeSeconds());
+        } finally {
+            Session.logout();
+        }
+    }
 }

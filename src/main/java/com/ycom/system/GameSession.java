@@ -1,6 +1,7 @@
 package com.ycom.system;
 
 import com.ycom.core.Config;
+import com.ycom.core.DifficultyCurve;
 import com.ycom.core.GameMode;
 import com.ycom.core.PhysicsSnapshot;
 import com.ycom.core.RunRng;
@@ -74,7 +75,22 @@ public class GameSession {
      */
     public GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules, boolean headStart, Runnable onPlayerDied, boolean isolatedMissionHistory) {
         this(difficulty, mode, seed, startingCoins, startingCapsules, headStart, onPlayerDied,
-                isolatedMissionHistory, null, true, 0);
+                isolatedMissionHistory, null, true, 0, true);
+    }
+
+    /** Live run overload allowing legacy Endless rules when racing an older ghost replay. */
+    public GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules,
+                       boolean headStart, Runnable onPlayerDied, boolean isolatedMissionHistory, boolean endlessV2Rules) {
+        this(difficulty, mode, seed, startingCoins, startingCapsules, headStart, onPlayerDied,
+                isolatedMissionHistory, null, true, 0, endlessV2Rules);
+    }
+
+    /** Re-simulates a recorded replay using matching Endless rules (v1 legacy vs. v2). */
+    public static GameSession forReplay(Config.Difficulty difficulty, GameMode mode, long seed,
+                                        int startingCoins, int startingCapsules, boolean headStart,
+                                        boolean endlessV2Rules, Runnable onPlayerDied) {
+        return new GameSession(difficulty, mode, seed, startingCoins, startingCapsules, headStart,
+                onPlayerDied, true, null, true, 0, endlessV2Rules);
     }
 
     /** Runs a pre-generated obstacle course listed in ascending Z order. */
@@ -87,21 +103,23 @@ public class GameSession {
     public static GameSession forObstacleCourse(Config.Difficulty difficulty, long seed, List<EntitySpec> obstacles,
                                                 boolean renderSnapshots, Runnable onPlayerDied, int startSpeedSeconds) {
         return new GameSession(difficulty, GameMode.ENDLESS, seed, 0, 0, false, onPlayerDied,
-                true, List.copyOf(obstacles), renderSnapshots, startSpeedSeconds);
+                true, List.copyOf(obstacles), renderSnapshots, startSpeedSeconds, false);
     }
 
     private GameSession(Config.Difficulty difficulty, GameMode mode, long seed, int startingCoins, int startingCapsules,
                         boolean headStart, Runnable onPlayerDied, boolean isolatedMissionHistory,
-                        List<EntitySpec> fixedObstacles, boolean renderSnapshots, int startSpeedSeconds) {
+                        List<EntitySpec> fixedObstacles, boolean renderSnapshots, int startSpeedSeconds,
+                        boolean endlessV2Rules) {
         this.mode = mode == null ? GameMode.TARGET_RUN : mode;
         this.seed = seed;
         this.onPlayerDied = onPlayerDied;
+        boolean endlessScaling = (this.mode == GameMode.ENDLESS && fixedObstacles == null && endlessV2Rules);
         RunRng rng = new RunRng(seed);
-        TimeManager.reset(difficulty, startSpeedSeconds);
+        TimeManager.reset(difficulty, endlessScaling, startSpeedSeconds);
         eventBus = new EventBus();
         world = new GameWorld(renderSnapshots);
         world.setRandom(rng.stream("gameplay"));
-        spawnSystem = new SpawnSystem(world, difficulty, rng.stream("spawn"), fixedObstacles);
+        spawnSystem = new SpawnSystem(world, difficulty, rng.stream("spawn"), fixedObstacles, endlessScaling);
         scoreSystem = new ScoreSystem(eventBus, world.getPlayer());
         effectSystem = new EffectSystem();
         collisionSystem = new CollisionSystem(world, eventBus);
@@ -206,6 +224,16 @@ public class GameSession {
         return (int) world.getPlayer().getZ();
     }
 
+    /** Elapsed simulation seconds in this run. */
+    public double elapsedSeconds() {
+        return ticks * Config.FIXED_TIMESTEP_SECONDS;
+    }
+
+    /** Whole survival seconds in this run. */
+    public int survivalSeconds() {
+        return (int) Math.floor(elapsedSeconds());
+    }
+
     /** Number of missions completed so far this run. */
     public int missionsCompletedCount() {
         int done = 0;
@@ -272,6 +300,8 @@ public class GameSession {
     /** Snapshot including the ghost pose to draw this tick ({@code null} = no ghost). */
     public PhysicsSnapshot snapshot(boolean dyingAnimation, boolean awaitingRevival, double deathTimer,
                                     com.ycom.replay.GhostTrace.Sample ghost) {
+        double elapsed = elapsedSeconds();
+        int tier = mode == GameMode.ENDLESS ? DifficultyCurve.endlessTier(elapsed) : 0;
         return new PhysicsSnapshot(
                 world.renderFrame(),
                 scoreSystem.getScore(),
@@ -290,6 +320,9 @@ public class GameSession {
                 flowSystem.meter(),
                 flowSystem.multiplier(),
                 mode.label,
-                ghost);
+                ghost,
+                mode,
+                elapsed,
+                tier);
     }
 }

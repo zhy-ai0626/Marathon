@@ -11,7 +11,11 @@ package com.ycom.account;
 public class PlayerProfile {
 
     /** Result of committing a finished run to the account. */
-    public record RunSettlement(boolean newHighScore) {}
+    public record RunSettlement(boolean newHighScore, boolean newDistanceRecord, boolean newTimeRecord) {
+        public RunSettlement(boolean newHighScore) {
+            this(newHighScore, false, false);
+        }
+    }
 
     public boolean isLoggedIn() {
         return Session.isLoggedIn();
@@ -39,6 +43,21 @@ public class PlayerProfile {
     public int highScore() {
         Account acc = Session.current();
         return acc == null ? 0 : acc.getHighScore();
+    }
+
+    public int endlessHighScore() {
+        Account acc = Session.current();
+        return acc == null ? 0 : acc.getEndlessHighScore();
+    }
+
+    public int endlessBestDistance() {
+        Account acc = Session.current();
+        return acc == null ? 0 : acc.getEndlessBestDistance();
+    }
+
+    public int endlessBestTimeSeconds() {
+        Account acc = Session.current();
+        return acc == null ? 0 : acc.getEndlessBestTimeSeconds();
     }
 
     /**
@@ -170,5 +189,25 @@ public class PlayerProfile {
             AccountStore.save();
         }
         return new RunSettlement(newBest);
+    }
+
+    /**
+     * Commits an Endless-mode run: syncs wallet balances and updates independent
+     * endless records (score, distance, survival time) without touching {@code highScore}.
+     */
+    public RunSettlement settleEndlessRun(int finalScore, int distanceMeters, int survivalSeconds,
+                                          int coins, int capsules) {
+        Account acc = Session.current();
+        if (acc == null) {
+            return new RunSettlement(false);
+        }
+        acc.syncBalances(coins, capsules);
+        boolean newScore = acc.tryUpdateEndlessHighScore(finalScore);
+        boolean newDistance = acc.tryUpdateEndlessBestDistance(distanceMeters);
+        boolean newTime = acc.tryUpdateEndlessBestTimeSeconds(survivalSeconds);
+        if (Session.isLoggedIn()) {
+            AccountStore.save();
+        }
+        return new RunSettlement(newScore, newDistance, newTime);
     }
 }

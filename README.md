@@ -9,7 +9,7 @@
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
 ![JavaFX](https://img.shields.io/badge/JavaFX-23-007396)
 ![Maven](https://img.shields.io/badge/build-Maven-C71A36?logo=apachemaven&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-185%20JUnit%205-25A162?logo=junit5&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-227%20JUnit%205-25A162?logo=junit5&logoColor=white)
 ![Version](https://img.shields.io/badge/version-2.0.0-blue)
 
 <img src="screenshots/screenshot_gameplay.png" alt="Gameplay" width="720">
@@ -32,13 +32,13 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes and [docs/v2/ARCHITECTURE.md]
 |---|---|
 | Core loop | Three lanes; jump barricades, slide under high containers; purple sweepers patrol across all lanes — time your move through the gap |
 | Power-ups | Magnet, energy drink (sprint / invincibility), score multiplier, revival capsule |
-| Modes | **Endless** (chapter pacing), **Target Run** (win at 10,000 points), **Daily Challenge** (one fixed seed per UTC day — everyone runs the same track) |
+| Modes | **Endless** (default, no finish line, escalating speed & difficulty, biome rotation every 800 m, procedural + handcrafted layouts), **Target Run** (win at 10,000 points), **Daily Challenge** (one fixed seed per UTC day — everyone runs the same track) |
 | Missions & combo | 3 random missions per run pay bonus coins; near-misses, coin streaks and boosted smashes build a flow multiplier that resets on a hit |
 | Replay & ghost | Every run records its seed and inputs — watch your best run or race its translucent ghost |
 | Progression | Accounts; coins, capsules, high scores and skins persist; shop sells capsules, 5 skins and head starts |
 | Revive | Spend a capsule or coins (escalating cost) to continue with brief invincibility |
-| Leaderboard | Top 10 across all local accounts, visible before login |
-| Themes | Classic Ukiyo-e, Neon City and Subway tunnel — visual only, fairness untouched |
+| Leaderboard | Dual-tab top 10 across local accounts (**Endless** score / distance / survival time and **Target Run**), visible before login |
+| Themes | Classic Ukiyo-e, Neon City, Subway tunnel, Sunset Shrine, and Cyber Highway — visual only, rotating every 800 m in Endless Mode |
 | Settings | Replayable tutorial, volume, fullscreen, UI scale, key rebinding, color-blind assist, developer debug overlay |
 
 <details>
@@ -61,7 +61,7 @@ cd Marathon
 ### Tests
 
 ```bash
-./mvnw test                # 185 JUnit 5 unit tests
+./mvnw test                # 227 JUnit 5 unit tests
 ./mvnw test -Pstress       # 100,000-seed track reachability stress suite
 ./mvnw verify              # tests + JaCoCo coverage report (target/site/jacoco)
 ```
@@ -99,7 +99,7 @@ input ───▶ │ GameSession ─▶ GameWorld (entities) ─▶ Collision 
 - **Decoupled render pipeline**: the physics thread publishes immutable snapshot pairs that the render thread interpolates between, so drawing never touches mutable entity state
 - **Event bus**: systems talk through a typed `EventBus` (coin pickups, hits, score bonuses) instead of direct references, keeping them independently testable
 - **Fully decoupled missions**: `MissionService` only subscribes to events and draws 3 missions from 12+ templates per run; no gameplay system knows missions exist
-- **Chunk-based level generation**: the track is assembled from 30 hand-designed chunks, weighted and gated by difficulty and elapsed time — varied but fair
+- **Chunk-based & procedural level generation**: the track is assembled from 40 hand-designed chunks, weighted and gated by difficulty and elapsed time, blended with 6 procedural archetypes in Endless Mode — varied and always reachable
 - **Deterministic generation**: the seed fully determines chunks, pickups and events, enabling daily challenges, exact replays and a 100k-seed stress validator
 - **Session-tagged snapshots**: quick restarts never render a stale frame; catch-up burst limiting keeps the game responsive under load
 - **Observability**: both loops publish p50 / p95 / p99 frame times and over-budget counts to the debug overlay

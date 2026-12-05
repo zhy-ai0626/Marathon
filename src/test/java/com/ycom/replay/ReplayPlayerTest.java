@@ -1,14 +1,17 @@
 package com.ycom.replay;
 
 import com.ycom.core.Config;
+import com.ycom.core.DailySeed;
 import com.ycom.core.GameMode;
 import com.ycom.system.GameSession;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -66,7 +69,7 @@ class ReplayPlayerTest {
     void replaySettledByFatalCollisionIncludesTheWholeTick() {
         long seed = 20260710L;
         var recorder = new ReplayRecorder(seed, "ENDLESS", "MEDIUM", "CLASSIC_UKIYO_E", "DEFAULT",
-                null, null, false, 0, 0);
+                null, GameMode.ENDLESS_RULES_VERSION, false, 0, 0);
         var finished = new AtomicReference<Replay>();
         GameSession[] live = new GameSession[1];
         live[0] = new GameSession(Config.Difficulty.MEDIUM, GameMode.ENDLESS, seed,
@@ -98,5 +101,105 @@ class ReplayPlayerTest {
         GhostTrace other = player.traceFor(replay(7L, 60));
         assertNotSame(first, other);
         assertSame(other, player.traceFor(replay(7L, 60)));
+    }
+
+    @Test
+    void legacyEndlessReplayReproducesExactOriginalScoreAndDistance() {
+        long seed = 20260710L;
+        List<Replay.Event> events = List.of(
+                new Replay.Event(60, Replay.Action.MOVE_LEFT),
+                new Replay.Event(180, Replay.Action.JUMP),
+                new Replay.Event(300, Replay.Action.MOVE_RIGHT),
+                new Replay.Event(420, Replay.Action.SLIDE));
+
+        var legacyRecorder = new ReplayRecorder(seed, GameMode.ENDLESS.name(), Config.Difficulty.MEDIUM.name(),
+                "CLASSIC_UKIYO_E", "classic", null, null, false, 0, 0);
+        var legacyFinished = new AtomicReference<Replay>();
+        GameSession[] legacySession = new GameSession[1];
+        legacySession[0] = GameSession.forReplay(Config.Difficulty.MEDIUM, GameMode.ENDLESS, seed,
+                0, 0, false, false, () -> legacyFinished.set(legacyRecorder.finish(
+                        legacySession[0].ticks(), legacySession[0].score(), legacySession[0].distanceMeters())));
+        var legacyInput = new ScriptedInput(events);
+        for (int t = 0; t < 3600 && legacyFinished.get() == null; t++) {
+            legacyInput.tick(t);
+            legacyRecorder.sample(legacyInput, t);
+            legacySession[0].update(Config.FIXED_TIMESTEP_SECONDS, legacyInput);
+        }
+        Replay legacyReplay = legacyFinished.get() != null
+                ? legacyFinished.get()
+                : legacyRecorder.finish(legacySession[0].ticks(), legacySession[0].score(), legacySession[0].distanceMeters());
+
+        Replay parsedLegacy = ReplayCodec.fromJson(ReplayCodec.toJson(legacyReplay));
+        assertNotNull(parsedLegacy);
+        ReplayPlayer.Result legacyPlayback = ReplayPlayer.simulate(parsedLegacy);
+        assertEquals(legacyReplay.header().durationTicks(), legacyPlayback.ticksSimulated());
+        assertEquals(legacyReplay.header().finalScore(), legacyPlayback.finalScore());
+        assertEquals(legacyReplay.header().finalDistance(), legacyPlayback.finalDistance());
+
+        // Same seed & inputs under endless-v2 uses v2 rules and also replays identically.
+        var v2Recorder = new ReplayRecorder(seed, GameMode.ENDLESS.name(), Config.Difficulty.MEDIUM.name(),
+                "CLASSIC_UKIYO_E", "classic", null, GameMode.ENDLESS_RULES_VERSION, false, 0, 0);
+        var v2Finished = new AtomicReference<Replay>();
+        GameSession[] v2Session = new GameSession[1];
+        v2Session[0] = GameSession.forReplay(Config.Difficulty.MEDIUM, GameMode.ENDLESS, seed,
+                0, 0, false, true, () -> v2Finished.set(v2Recorder.finish(
+                        v2Session[0].ticks(), v2Session[0].score(), v2Session[0].distanceMeters())));
+        var v2Input = new ScriptedInput(events);
+        for (int t = 0; t < 3600 && v2Finished.get() == null; t++) {
+            v2Input.tick(t);
+            v2Recorder.sample(v2Input, t);
+            v2Session[0].update(Config.FIXED_TIMESTEP_SECONDS, v2Input);
+        }
+        Replay v2Replay = v2Finished.get() != null
+                ? v2Finished.get()
+                : v2Recorder.finish(v2Session[0].ticks(), v2Session[0].score(), v2Session[0].distanceMeters());
+        ReplayPlayer.Result v2Playback = ReplayPlayer.simulate(v2Replay);
+        assertEquals(v2Replay.header().durationTicks(), v2Playback.ticksSimulated());
+        assertEquals(v2Replay.header().finalScore(), v2Playback.finalScore());
+        assertEquals(v2Replay.header().finalDistance(), v2Playback.finalDistance());
+    }
+
+    @Test
+    void targetRunAndDailyReplaysReproduceExactly() {
+        long targetSeed = 12345L;
+        var targetRecorder = new ReplayRecorder(targetSeed, GameMode.TARGET_RUN.name(),
+                Config.Difficulty.MEDIUM.name(), "CLASSIC_UKIYO_E", "classic",
+                null, null, false, 0, 0);
+        var targetDied = new AtomicBoolean(false);
+        GameSession targetSession = new GameSession(Config.Difficulty.MEDIUM, GameMode.TARGET_RUN, targetSeed,
+                0, 0, false, () -> targetDied.set(true), true);
+        targetSession.player().setReviveInvincible(true);
+        var targetInput = new ScriptedInput(List.of());
+        for (int t = 0; t < 36000 && !targetDied.get() && !targetSession.isWinReached(); t++) {
+            targetInput.tick(t);
+            targetRecorder.sample(targetInput, t);
+            targetSession.update(Config.FIXED_TIMESTEP_SECONDS, targetInput);
+        }
+        assertTrue(targetSession.isWinReached(), "target run should still win at GAME_WIN_SCORE");
+        assertTrue(targetSession.score() >= Config.GAME_WIN_SCORE);
+
+        var challenge = DailySeed.challengeFor(DailySeed.todayUtc());
+        var dailyRecorder = new ReplayRecorder(challenge.seed(), GameMode.DAILY.name(),
+                Config.Difficulty.MEDIUM.name(), "CLASSIC_UKIYO_E", "classic",
+                challenge.date().toString(), challenge.rulesVersion(), false, 0, 0);
+        var dailyFinished = new AtomicReference<Replay>();
+        GameSession[] dailySession = new GameSession[1];
+        dailySession[0] = new GameSession(Config.Difficulty.MEDIUM, GameMode.DAILY, challenge.seed(),
+                0, 0, false, () -> dailyFinished.set(dailyRecorder.finish(
+                        dailySession[0].ticks(), dailySession[0].score(), dailySession[0].distanceMeters())), true);
+        var dailyInput = new ScriptedInput(List.of(new Replay.Event(30, Replay.Action.MOVE_RIGHT)));
+        for (int t = 0; t < 2000 && dailyFinished.get() == null; t++) {
+            dailyInput.tick(t);
+            dailyRecorder.sample(dailyInput, t);
+            dailySession[0].update(Config.FIXED_TIMESTEP_SECONDS, dailyInput);
+        }
+        Replay dailyReplay = dailyFinished.get() != null
+                ? dailyFinished.get()
+                : dailyRecorder.finish(dailySession[0].ticks(), dailySession[0].score(), dailySession[0].distanceMeters());
+        assertFalse(dailySession[0].isWinReached());
+        ReplayPlayer.Result dailyPlayback = ReplayPlayer.simulate(dailyReplay);
+        assertEquals(dailyReplay.header().durationTicks(), dailyPlayback.ticksSimulated());
+        assertEquals(dailyReplay.header().finalScore(), dailyPlayback.finalScore());
+        assertEquals(dailyReplay.header().finalDistance(), dailyPlayback.finalDistance());
     }
 }
