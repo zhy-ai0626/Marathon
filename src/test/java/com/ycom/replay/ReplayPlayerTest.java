@@ -5,7 +5,11 @@ import com.ycom.core.DailySeed;
 import com.ycom.core.GameMode;
 import com.ycom.system.GameSession;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -201,5 +205,22 @@ class ReplayPlayerTest {
         assertEquals(dailyReplay.header().durationTicks(), dailyPlayback.ticksSimulated());
         assertEquals(dailyReplay.header().finalScore(), dailyPlayback.finalScore());
         assertEquals(dailyReplay.header().finalDistance(), dailyPlayback.finalDistance());
+    }
+
+    @Test
+    void cliMainVerifiesMatchingReplayFile(@TempDir Path tempDir) throws IOException {
+        Replay raw = replay(2026L, 120);
+        ReplayPlayer.Result simulated = ReplayPlayer.simulate(raw);
+        ReplayHeader exactHeader = new ReplayHeader(
+                raw.header().formatVersion(), raw.header().gameVersion(), raw.header().seed(),
+                raw.header().mode(), raw.header().difficulty(), raw.header().theme(),
+                raw.header().skin(), raw.header().tickRate(), raw.header().startedAtEpochMs(),
+                simulated.ticksSimulated(), raw.header().dailyDate(), raw.header().rulesVersion(),
+                raw.header().headStart(), raw.header().startingCoins(), raw.header().startingCapsules(),
+                simulated.finalScore(), simulated.finalDistance());
+        Path file = tempDir.resolve("exact.replay.json");
+        Files.writeString(file, ReplayCodec.toJson(new Replay(exactHeader, raw.events())));
+        ReplayPlayer.main(new String[]{file.toString()});
+        assertTrue(Files.isRegularFile(file));
     }
 }

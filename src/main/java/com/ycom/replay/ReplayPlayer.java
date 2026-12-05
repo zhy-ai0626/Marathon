@@ -7,6 +7,9 @@ import com.ycom.resource.AudioManager;
 import com.ycom.system.GameSession;
 import com.ycom.training.TrainingCourse;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -107,6 +110,33 @@ public final class ReplayPlayer {
             return GameMode.valueOf(raw);
         } catch (IllegalArgumentException | NullPointerException ex) {
             return GameMode.TARGET_RUN;
+        }
+    }
+
+    /**
+     * Verifies one or more recorded replay files bit-for-bit against {@link #simulate(Replay)}.
+     */
+    public static void main(String[] args) throws IOException {
+        if (args.length == 0) {
+            System.err.println("Usage: ReplayPlayer <replay.json>...");
+            System.exit(2);
+        }
+        for (String arg : args) {
+            Path path = Path.of(arg);
+            Replay replay = ReplayCodec.fromJson(Files.readString(path));
+            ReplayHeader header = replay.header();
+            Result result = simulate(replay);
+            if (result.ticksSimulated() != header.durationTicks()
+                    || result.finalScore() != header.finalScore()
+                    || result.finalDistance() != header.finalDistance()) {
+                System.err.printf(
+                        "MISMATCH %s: expected ticks=%d score=%d dist=%d, got ticks=%d score=%d dist=%d%n",
+                        path, header.durationTicks(), header.finalScore(), header.finalDistance(),
+                        result.ticksSimulated(), result.finalScore(), result.finalDistance());
+                System.exit(1);
+            }
+            System.out.printf("OK %s ticks=%d score=%d dist=%d%n",
+                    path.getFileName(), result.ticksSimulated(), result.finalScore(), result.finalDistance());
         }
     }
 }

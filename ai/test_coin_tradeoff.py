@@ -5,6 +5,12 @@ from pathlib import Path
 import torch
 
 import dqn
+from build_coin_tradeoff_showcase import (
+    find_boost_smash_events,
+    find_trap_avoid_events,
+    select_capsule_revive_seeds,
+    select_coin_sweep_seeds,
+)
 from evaluate_robustness_repair import Condition
 from train_coin_tradeoff import (
     BASE_V2_MODEL,
@@ -137,3 +143,80 @@ class CoinTradeoffTest(unittest.TestCase):
         for i, left in enumerate(splits):
             for right in splits[i + 1:]:
                 self.assertTrue(left.isdisjoint(right))
+
+    def test_showcase_trace_detectors_and_seed_selectors(self):
+        trap_steps = [{
+            "tick": 120,
+            "action": 2,
+            "observation": {
+                "lane": -1,
+                "y": 0.0,
+                "sliding": False,
+                "obstacleDistances": [12.0, 60.0, 60.0],
+                "obstacleTypes": ["LANE_BLOCK", "NONE", "NONE"],
+                "pickups": {
+                    "coinCounts30m": [4, 0, 0],
+                    "coinDistances": [6.0, 60.0, 60.0],
+                    "boostRemaining": 0.0,
+                },
+            },
+            "next_observation": {
+                "lane": 0,
+                "obstacleDistances": [9.0, 60.0, 60.0],
+            },
+        }]
+        traps = find_trap_avoid_events(trap_steps)
+        self.assertEqual(len(traps), 1)
+        self.assertEqual(traps[0]["kind"], "leave")
+        self.assertEqual(traps[0]["trap_lane"], -1)
+        self.assertEqual(traps[0]["to_lane"], 0)
+
+        smash_steps = [{
+            "tick": 300,
+            "action": 0,
+            "coins": 12,
+            "observation": {
+                "lane": 0,
+                "y": 0.0,
+                "sliding": False,
+                "obstacleDistances": [60.0, 2.5, 60.0],
+                "obstacleTypes": ["NONE", "LANE_BLOCK", "NONE"],
+                "pickups": {"boostRemaining": 1.4},
+            },
+            "next_observation": {
+                "lane": 0,
+                "obstacleDistances": [60.0, 25.0, 60.0],
+            },
+        }]
+        smashes = find_boost_smash_events(smash_steps)
+        self.assertEqual(len(smashes), 1)
+        self.assertTrue(smashes[0]["grounded"])
+        self.assertEqual(smashes[0]["obstacle_type"], "LANE_BLOCK")
+
+        rows = [
+            {
+                "seed": "10", "policy": "coin_tradeoff", "distance_m": "900.0",
+                "first_death_distance_m": "600.0", "coins": "90", "coins_per_100m": "10.0",
+                "revives": "1", "collision_type": "JUMP",
+            },
+            {
+                "seed": "10", "policy": "base_v2", "distance_m": "400.0",
+                "first_death_distance_m": "400.0", "coins": "10", "coins_per_100m": "2.5",
+                "revives": "0", "collision_type": "JUMP",
+            },
+            {
+                "seed": "11", "policy": "coin_tradeoff", "distance_m": "750.0",
+                "first_death_distance_m": "750.0", "coins": "110", "coins_per_100m": "14.6",
+                "revives": "0", "collision_type": "SLIDE",
+            },
+            {
+                "seed": "11", "policy": "base_v2", "distance_m": "300.0",
+                "first_death_distance_m": "300.0", "coins": "8", "coins_per_100m": "2.67",
+                "revives": "0", "collision_type": "JUMP",
+            },
+        ]
+        revives = select_capsule_revive_seeds(rows, limit=2)
+        self.assertEqual([item["seed"] for item in revives], [10])
+        sweeps = select_coin_sweep_seeds(rows, limit=2, excluded_seeds={10})
+        self.assertEqual([item["seed"] for item in sweeps], [11])
+        self.assertEqual(sweeps[0]["coin_gain"], 102)

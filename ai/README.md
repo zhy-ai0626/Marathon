@@ -294,6 +294,44 @@ python3 ai/runner.py --view ai/artifacts/endless-showcase/replays/83007-endless_
 python3 ai/runner.py --view ai/artifacts/endless-showcase/replays/83004-endless_repaired.replay.json
 ```
 
+## 金币与道具权衡
+
+在无尽稳健模型基础上引入金币与五类道具权衡（P0–P5）：
+
+1. **P0 封道观察修复（`base_v2`）**：定位 `87000..87099` 中 `75.4%`（`43/57`）的封道撞车来自 `observeLiveWorld` 对横向扫地机与带斜坡集装箱的误报。仅更新 Java 观察编码后，`endless_repaired`（`base_v2` 权重相同）在 `89500..89599` 从 `diagnosis-87000` 的 `281.00 m` 提升至 `377.05 m`（封道由 `57/100` 降至 `27/100`）。
+2. **P1–P2 57 维道具观察与贪心规则基线**：在 `ENDLESS + pickupObs` 接入 32 维归一化观察（金币距离/计数/高位标记、道具距离/类型、磁铁/冲刺/双倍剩余时间、`baseSpeed`、胶囊数），`obs_version=2` 保持旧模型与固定赛道零回归（`83000..83099` 开关前后字节级一致）；`rule_greedy` 按「金币 + 道具权重（冲刺/磁铁 8 > 胶囊 5 > 跑步机 3 > 随机 2）」选安全车道。
+3. **P3 权重手术与 α 扫描（`85000..85049` 验证集）**：从 `base_v2` 无损扩展至 57→128→128→5（第 0 步与 `base_v2` Q 值/动作完全一致），比较 `α ∈ {0, 0.02, 0.05, 0.10}`（动作成本 `0.24, 0.08, 0.24`）。全部候选通过硬约束（`>= 278.88 m`、`APM <= 114.67`、四项固定回归），`alpha_0.05` 以 `458.40 m`、`41.08` 金币/局（`8.96/100m`）、四项回归全 `100/100` 胜出（Pareto 图见 `ai/artifacts/coin-tradeoff/pareto.png`）。
+4. **P4 自动胶囊复活与道具诊断**：Java 新增 `autoCapsuleRevive`（单局最多 1 次复活、扣 `1.0` 奖励），并用道具绕路率、冲刺期/后 1 秒碰撞率、磁铁期换道率与持胶囊风险诊断选型。续训检查点 `p4_revive`（第 `220,000` 步）在 `mixed_30` 固定回归滑落至 `97/100`（未通过硬约束），因此保留 `alpha_0.05` 为最终权衡模型（`ai/artifacts/coin-tradeoff/alpha_0.05/model.pt`）。
+
+### P5 独立新种子最终验收（`86000..86099`，MEDIUM，120 秒，开启胶囊复活）
+
+因 P0 仅修改 Java 实况观察，`endless_repaired` 与 `base_v2` 使用同一组权重，在当前 Java 构建下结果一致。
+
+| 策略 | 平均距离 (m) | 中位距离 (m) | 首次死亡 (m) | 30s 存活 | 800m 到达 | 金币/局 | 金币/100m | Score | 道具 (磁铁/冲刺/跑/胶/随) | 贪心致死 | 复活 | 碰撞 (J/S/L/C) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- |
+| rule | 306.01 | 240.84 | 304.05 | 4/100 | 4/100 | 30.01 | 9.81 | 767.36 | 0.02/0.02/0.02/0.01/0.00 | 1 | 1 | 34/20/44/2 |
+| rule_greedy | 441.68 | 389.74 | 421.28 | 16/100 | 11/100 | 56.40 | 12.77 | 1375.46 | 0.11/0.13/0.09/0.05/0.08 | 8 | 5 | 24/7/58/11 |
+| endless_repaired | 363.06 | 253.62 | 354.99 | 11/100 | 9/100 | 22.33 | 6.15 | 790.29 | 0.04/0.02/0.04/0.02/0.01 | 4 | 2 | 40/26/24/10 |
+| base_v2 | 363.06 | 253.62 | 354.99 | 11/100 | 9/100 | 22.33 | 6.15 | 790.29 | 0.04/0.02/0.04/0.02/0.01 | 4 | 2 | 40/26/24/10 |
+| **coin_tradeoff** | **445.45** | **384.67** | **435.86** | **14/100** | **11/100** | **36.00** | **8.08** | **1095.45** | 0.05/0.10/0.10/0.03/0.03 | 6 | 2 | 26/31/34/9 |
+
+复现评估、生成四类场景配对回放及查看典型回放（完整报告见 `ai/artifacts/coin-tradeoff/SHOWCASE.md`）：
+
+```bash
+python3 ai/evaluate_endless.py \
+  --output ai/artifacts/coin-tradeoff/test-86000 \
+  --seed-start 86000 --episodes 100 --duration-seconds 120 --difficulty MEDIUM \
+  --skip-current --skip-candidate-a --include-greedy-rule --auto-capsule-revive \
+  --extra-model endless_repaired=ai/artifacts/endless-repair/model.pt \
+  --extra-model base_v2=ai/artifacts/lane-block-repair/model.pt \
+  --extra-model coin_tradeoff=ai/artifacts/coin-tradeoff/alpha_0.05/model.pt
+python3 ai/build_coin_tradeoff_showcase.py
+python3 ai/runner.py --view ai/artifacts/coin-tradeoff/replays/86063-coin_tradeoff.replay.json
+python3 ai/runner.py --view ai/artifacts/coin-tradeoff/replays/86089-coin_tradeoff.replay.json
+python3 ai/runner.py --view ai/artifacts/coin-tradeoff/replays/86091-coin_tradeoff.replay.json
+python3 ai/runner.py --view ai/artifacts/coin-tradeoff/replays/86057-coin_tradeoff.replay.json
+```
+
 ## 训练接口
 
 `dqn.py` 与基线共用 `runner.py` 的 `Runner.reset(seed)` 和 `Runner.step(action)`。每个 `Runner` 拥有自己的 Java 进程，同一进程顺序运行不同回合。
