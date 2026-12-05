@@ -68,7 +68,12 @@ public final class TrainingServer {
             if (!(pickupObs instanceof Boolean enablePickupObs)) {
                 throw new IllegalArgumentException("pickupObs must be a boolean.");
             }
-            run = TrainingRun.forEndless(difficulty, Long.parseLong(seed), tickLimit, startSpeedSeconds, enablePickupObs);
+            Object autoCapsuleRevive = request.getOrDefault("autoCapsuleRevive", false);
+            if (!(autoCapsuleRevive instanceof Boolean enableAutoCapsuleRevive)) {
+                throw new IllegalArgumentException("autoCapsuleRevive must be a boolean.");
+            }
+            run = TrainingRun.forEndless(difficulty, Long.parseLong(seed), tickLimit, startSpeedSeconds,
+                    enablePickupObs, enableAutoCapsuleRevive);
             return encode(run.initialState(), run);
         }
         TrainingCourse course = TrainingCourse.valueOf(courseName);
@@ -158,6 +163,10 @@ public final class TrainingServer {
             reply.put("runCoinsEarned", run.runCoinsEarned());
             reply.put("pickups", run.pickupCounts());
             reply.put("revives", run.revives());
+            reply.put("firstDeathDistanceMeters", run.firstDeathDistanceMeters());
+        } else if (run.revives() > 0) {
+            reply.put("revives", run.revives());
+            reply.put("firstDeathDistanceMeters", run.firstDeathDistanceMeters());
         }
         return reply;
     }

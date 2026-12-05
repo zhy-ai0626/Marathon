@@ -303,6 +303,230 @@ def classify_greedy_death(before_collision: list[dict], collision_tick: int,
     return False, None
 
 
+class ItemDiagnosticsTracker:
+    """Aggregates P4 item-value diagnostics (detours, boost, magnet, capsule risk)."""
+
+    def __init__(self):
+        self.detour_opportunities: Counter[str] = Counter()
+        self.detour_taken: Counter[str] = Counter()
+        self.boost_activations = 0
+        self.boost_ends = 0
+        self.collisions_during_boost = 0
+        self.collisions_within_1s_after_boost = 0
+        self.magnet_ticks = 0
+        self.magnet_lane_changes = 0
+        self.non_magnet_ticks = 0
+        self.non_magnet_lane_changes = 0
+        self.ticks_with_capsule = 0
+        self.ticks_without_capsule = 0
+        self.hits_with_capsule = 0
+        self.hits_without_capsule = 0
+        self.greedy_hits_with_capsule = 0
+        self.greedy_hits_without_capsule = 0
+        self._start_episode()
+
+    def _start_episode(self):
+        self._active_opps: dict[tuple[int, str], dict] = {}
+        self._prev_pickups: dict[str, int] = {k: 0 for k in PICKUP_TYPES}
+        self._prev_revives = 0
+        self._last_boost_active_tick: int | None = None
+        self._last_boost_rem = 0.0
+        self._recent = deque(maxlen=TRACE_WINDOW)
+
+    def observe_step(self, step: dict):
+        self._recent.append(step)
+        obs = step["observation"]
+        next_obs = step["next_observation"]
+        cur_lane_idx = int(obs["lane"]) + 1
+        next_lane_idx = int(next_obs["lane"]) + 1
+        dt_ticks = max(0, int(step["next_tick"]) - int(step["tick"]))
+        changed_lane = int(next_lane_idx != cur_lane_idx)
+
+        pickups_obs = obs.get("pickups")
+        next_pickups_obs = next_obs.get("pickups")
+        counts = step.get("pickups") or {}
+        delta_counts = {
+            kind: int(counts.get(kind, 0)) - int(self._prev_pickups.get(kind, 0))
+            for kind in PICKUP_TYPES
+        }
+
+        if pickups_obs is not None:
+            item_types = pickups_obs.get("itemTypes") or ["NONE", "NONE", "NONE"]
+            item_dists = pickups_obs.get("itemDistances") or [60.0, 60.0, 60.0]
+
+            for (opp_lane, opp_type) in list(self._active_opps.keys()):
+                opp = self._active_opps[(opp_lane, opp_type)]
+                if next_lane_idx == opp_lane or cur_lane_idx == opp_lane or delta_counts.get(opp_type, 0) > 0:
+                    opp["taken"] = True
+                now_type = item_types[opp_lane]
+                now_dist = float(item_dists[opp_lane])
+                if now_type != opp_type or now_dist > opp["min_dist"] + 5.0:
+                    self.detour_opportunities[opp_type] += 1
+                    if opp["taken"]:
+                        self.detour_taken[opp_type] += 1
+                    del self._active_opps[(opp_lane, opp_type)]
+                else:
+                    opp["min_dist"] = min(opp["min_dist"], now_dist)
+
+            for lane_idx in range(3):
+                if lane_idx == cur_lane_idx:
+                    continue
+                itype = item_types[lane_idx]
+                idist = float(item_dists[lane_idx])
+                if itype in PICKUP_TYPES and 0.0 < idist <= 40.0:
+                    key = (lane_idx, itype)
+                    if key not in self._active_opps:
+                        taken_immediately = (next_lane_idx == lane_idx) or (delta_counts.get(itype, 0) > 0)
+                        self._active_opps[key] = {"min_dist": idist, "taken": taken_immediately}
+
+            if float(pickups_obs.get("magnetRemaining", 0.0)) > 0.0:
+                self.magnet_ticks += dt_ticks
+                self.magnet_lane_changes += changed_lane
+            else:
+                self.non_magnet_ticks += dt_ticks
+                self.non_magnet_lane_changes += changed_lane
+
+            boost_rem = float(pickups_obs.get("boostRemaining", 0.0))
+            next_boost_rem = float((next_pickups_obs or {}).get("boostRemaining", 0.0))
+            if boost_rem <= 0.0 and next_boost_rem > 0.0:
+                self.boost_activations += 1
+            if next_boost_rem > 0.0:
+                self._last_boost_active_tick = int(step["next_tick"])
+            elif boost_rem > 0.0 and next_boost_rem <= 0.0:
+                self.boost_ends += 1
+                self._last_boost_active_tick = int(step["next_tick"])
+            self._last_boost_rem = next_boost_rem
+
+            if int(pickups_obs.get("capsules", 0)) > 0:
+                self.ticks_with_capsule += dt_ticks
+            else:
+                self.ticks_without_capsule += dt_ticks
+
+        revives = int(step.get("revives", 0))
+        if revives > self._prev_revives:
+            self.hits_with_capsule += 1
+            greedy, _ = classify_greedy_death(list(self._recent), int(step["next_tick"]), counts)
+            if greedy:
+                self.greedy_hits_with_capsule += 1
+            self._prev_revives = revives
+
+        if counts:
+            self._prev_pickups = {kind: int(counts.get(kind, 0)) for kind in PICKUP_TYPES}
+
+    def finish_episode(self, terminated: bool, terminal_tick: int, terminal_observation: dict,
+                       terminal_pickups: dict | None):
+        counts = terminal_pickups or {}
+        delta_counts = {
+            kind: int(counts.get(kind, 0)) - int(self._prev_pickups.get(kind, 0))
+            for kind in PICKUP_TYPES
+        }
+        for (_, opp_type), opp in self._active_opps.items():
+            self.detour_opportunities[opp_type] += 1
+            if opp["taken"] or delta_counts.get(opp_type, 0) > 0:
+                self.detour_taken[opp_type] += 1
+
+        if terminated:
+            term_pickups_obs = terminal_observation.get("pickups") or {}
+            term_boost = float(term_pickups_obs.get("boostRemaining", 0.0))
+            if term_boost > 0.0 or self._last_boost_rem > 0.0:
+                self.collisions_during_boost += 1
+            elif (
+                self._last_boost_active_tick is not None
+                and (terminal_tick - self._last_boost_active_tick) <= GREEDY_DEATH_WINDOW_TICKS
+            ):
+                self.collisions_within_1s_after_boost += 1
+
+            if self._recent:
+                last_caps = int(((self._recent[-1]["observation"].get("pickups") or {}).get("capsules", 0)))
+            else:
+                last_caps = int(term_pickups_obs.get("capsules", 0))
+            greedy_final, _ = classify_greedy_death(list(self._recent), terminal_tick, counts)
+            if last_caps > 0:
+                self.hits_with_capsule += 1
+                if greedy_final:
+                    self.greedy_hits_with_capsule += 1
+            else:
+                self.hits_without_capsule += 1
+                if greedy_final:
+                    self.greedy_hits_without_capsule += 1
+
+        self._start_episode()
+
+    def summary(self) -> dict:
+        detour = {}
+        total_opp = 0
+        total_taken = 0
+        for kind in PICKUP_TYPES:
+            opp = int(self.detour_opportunities.get(kind, 0))
+            taken = int(self.detour_taken.get(kind, 0))
+            total_opp += opp
+            total_taken += taken
+            detour[kind] = {
+                "opportunities": opp,
+                "taken": taken,
+                "detour_rate": round(taken / opp, 4) if opp else None,
+            }
+        detour["ALL"] = {
+            "opportunities": total_opp,
+            "taken": total_taken,
+            "detour_rate": round(total_taken / total_opp, 4) if total_opp else None,
+        }
+
+        magnet_min = self.magnet_ticks / (60 * PHYSICS_TICKS_PER_SECOND)
+        non_magnet_min = self.non_magnet_ticks / (60 * PHYSICS_TICKS_PER_SECOND)
+        with_cap_min = self.ticks_with_capsule / (60 * PHYSICS_TICKS_PER_SECOND)
+        no_cap_min = self.ticks_without_capsule / (60 * PHYSICS_TICKS_PER_SECOND)
+        return {
+            "item_detour_rate": detour,
+            "boost_collision_diagnostics": {
+                "boost_activations": self.boost_activations,
+                "boost_ends": self.boost_ends,
+                "collisions_during_boost": self.collisions_during_boost,
+                "collision_rate_during_boost": (
+                    round(self.collisions_during_boost / self.boost_activations, 4)
+                    if self.boost_activations else None
+                ),
+                "collisions_within_1s_after_boost": self.collisions_within_1s_after_boost,
+                "collision_rate_within_1s_after_boost": (
+                    round(self.collisions_within_1s_after_boost / self.boost_activations, 4)
+                    if self.boost_activations else None
+                ),
+            },
+            "magnet_lane_change_diagnostics": {
+                "magnet_minutes": round(magnet_min, 4),
+                "magnet_lane_changes": self.magnet_lane_changes,
+                "magnet_lane_changes_per_min": round(self.magnet_lane_changes / magnet_min, 3) if magnet_min else None,
+                "non_magnet_minutes": round(non_magnet_min, 4),
+                "non_magnet_lane_changes": self.non_magnet_lane_changes,
+                "non_magnet_lane_changes_per_min": (
+                    round(self.non_magnet_lane_changes / non_magnet_min, 3) if non_magnet_min else None
+                ),
+            },
+            "capsule_risk_diagnostics": {
+                "minutes_with_capsule": round(with_cap_min, 4),
+                "minutes_without_capsule": round(no_cap_min, 4),
+                "hits_with_capsule": self.hits_with_capsule,
+                "greedy_hits_with_capsule": self.greedy_hits_with_capsule,
+                "greedy_rate_with_capsule": (
+                    round(self.greedy_hits_with_capsule / self.hits_with_capsule, 4)
+                    if self.hits_with_capsule else None
+                ),
+                "greedy_hits_per_min_with_capsule": (
+                    round(self.greedy_hits_with_capsule / with_cap_min, 3) if with_cap_min else None
+                ),
+                "hits_without_capsule": self.hits_without_capsule,
+                "greedy_hits_without_capsule": self.greedy_hits_without_capsule,
+                "greedy_rate_without_capsule": (
+                    round(self.greedy_hits_without_capsule / self.hits_without_capsule, 4)
+                    if self.hits_without_capsule else None
+                ),
+                "greedy_hits_per_min_without_capsule": (
+                    round(self.greedy_hits_without_capsule / no_cap_min, 3) if no_cap_min else None
+                ),
+            },
+        }
+
+
 def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
     summaries = []
     for policy in policy_order:
@@ -319,6 +543,7 @@ def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
         total_minutes = sum(int(r["physics_ticks"]) for r in runs) / (60 * PHYSICS_TICKS_PER_SECOND)
         total_coins = sum(int(r.get("coins", 0)) for r in runs)
         total_distance = sum(distances)
+        first_death_distances = [float(r.get("first_death_distance_m", r["distance_m"])) for r in runs]
         greedy_deaths = sum(int(r.get("greedy_deaths", 0)) for r in runs)
         total_revives = sum(int(r.get("revives", 0)) for r in runs)
         pickup_totals = {
@@ -338,6 +563,8 @@ def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
             "mean_distance_m": round(statistics.mean(distances), 3),
             "median_distance_m": round(statistics.median(distances), 3),
             "max_distance_m": round(max(distances), 3),
+            "mean_first_death_distance_m": round(statistics.mean(first_death_distances), 3),
+            "median_first_death_distance_m": round(statistics.median(first_death_distances), 3),
             "mean_score": round(statistics.mean(scores), 2),
             "mean_coins": round(total_coins / episodes, 3),
             "coins_per_100m": round(total_coins * 100.0 / total_distance, 3) if total_distance else 0.0,
@@ -365,7 +592,7 @@ def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
 def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int,
              difficulty: str, checkpoints: dict[str, Path], force: bool = False,
              include_rule: bool = True, include_greedy_rule: bool = False,
-             pickup_obs: bool = True) -> dict:
+             pickup_obs: bool = True, auto_capsule_revive: bool = False) -> dict:
     if output.exists():
         if not force:
             raise FileExistsError(f"Output directory already exists: {output}")
@@ -389,6 +616,7 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
         "seed_start": seed_start,
         "episodes": episodes,
         "pickup_obs": pickup_obs,
+        "auto_capsule_revive": auto_capsule_revive,
         "policies": policy_order,
         "checkpoints": records,
     }
@@ -402,6 +630,9 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
         name: defaultdict(list) for name in policy_order
     }
     collision_counts: dict[str, Counter] = {name: Counter() for name in policy_order}
+    item_trackers: dict[str, ItemDiagnosticsTracker] = {
+        name: ItemDiagnosticsTracker() for name in policy_order
+    }
     best_dqn: dict[str, tuple[float, int, str]] = {}
     saved_failure_keys: set[tuple[str, str, str | None]] = set()
 
@@ -412,17 +643,31 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
         for idx, seed in enumerate(range(seed_start, seed_start + episodes), start=1):
             for name, policy in policies.items():
                 recent = deque(maxlen=TRACE_WINDOW)
+                tracker = item_trackers[name]
+                prev_revives = 0
+                revive_greedy_deaths = 0
 
                 def trace(step):
+                    nonlocal prev_revives, revive_greedy_deaths
                     recent.append(step)
+                    tracker.observe_step(step)
+                    cur_revives = int(step.get("revives", 0))
+                    if cur_revives > prev_revives:
+                        is_greedy_revive, _ = classify_greedy_death(
+                            list(recent), int(step["next_tick"]), step.get("pickups")
+                        )
+                        revive_greedy_deaths += int(is_greedy_revive)
+                        prev_revives = cur_revives
 
                 result = run_episode(
                     runner, seed, policy, course="ENDLESS",
                     duration_seconds=duration_seconds, five_actions=True,
-                    difficulty=difficulty, pickup_obs=pickup_obs, decision_trace=trace,
+                    difficulty=difficulty, pickup_obs=pickup_obs,
+                    auto_capsule_revive=auto_capsule_revive, decision_trace=trace,
                 )
                 ticks = int(result["physicsTicks"])
                 distance = float(result["distanceMeters"])
+                first_death_distance = float(result.get("firstDeathDistanceMeters", distance))
                 outcome = "collision" if result["terminated"] else "timeout"
                 collision_type = result.get("collisionType") or ""
                 obs = result["observation"]
@@ -433,6 +678,7 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                     classify_greedy_death(before, ticks, pickups_map)
                     if result["terminated"] else (False, None)
                 )
+                tracker.finish_episode(result["terminated"], ticks, obs, pickups_map)
 
                 row = {
                     "seed": seed,
@@ -443,11 +689,12 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                     "physics_ticks": ticks,
                     "elapsed_seconds": round(ticks / PHYSICS_TICKS_PER_SECOND, 4),
                     "distance_m": round(distance, 3),
+                    "first_death_distance_m": round(first_death_distance, 3),
                     "score": int(result.get("score", 0)),
                     "coins": coins_earned,
                     "coins_per_100m": round(coins_earned * 100.0 / distance, 3) if distance > 0 else 0.0,
                     **{f"pickups_{kind.lower()}": int(pickups_map.get(kind, 0)) for kind in PICKUP_TYPES},
-                    "greedy_deaths": int(greedy_death),
+                    "greedy_deaths": revive_greedy_deaths + int(greedy_death),
                     "revives": int(result.get("revives", 0)),
                     "survived_30s": int(ticks >= SURVIVAL_30S_TICKS),
                     "reached_800m": int(distance >= TARGET_DISTANCE_M),
@@ -598,6 +845,7 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
             "jump_buckets": bucket_summary,
             "lane_block_collision_total": lb_total,
             "lane_block_buckets": lb_summary,
+            "item_diagnostics": item_trackers[name].summary(),
         }
     (output / "diagnosis.json").write_text(json.dumps(diagnosis, indent=2) + "\n", encoding="utf-8")
 
@@ -627,6 +875,7 @@ def main():
     parser.add_argument("--skip-candidate-a", action="store_true")
     parser.add_argument("--skip-rule", action="store_true")
     parser.add_argument("--include-greedy-rule", action="store_true")
+    parser.add_argument("--auto-capsule-revive", action="store_true")
     parser.add_argument("--no-pickup-obs", action="store_true")
     parser.add_argument("--extra-model", action="append", default=[], metavar="NAME=PATH")
     parser.add_argument("--force", action="store_true")
@@ -653,6 +902,7 @@ def main():
         include_rule=not args.skip_rule,
         include_greedy_rule=args.include_greedy_rule,
         pickup_obs=not args.no_pickup_obs,
+        auto_capsule_revive=args.auto_capsule_revive,
     )
 
 

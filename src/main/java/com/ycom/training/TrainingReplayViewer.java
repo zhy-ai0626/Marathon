@@ -21,6 +21,8 @@ import javafx.stage.Stage;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Plays a recorded training run with the game's Canvas renderer and simulation. */
 public final class TrainingReplayViewer extends Application {
@@ -35,6 +37,7 @@ public final class TrainingReplayViewer extends Application {
     private int currentZoneIndex = 0;
     private GameSession session;
     private ScriptedInput input;
+    private Map<Integer, Replay.Action> revives = Map.of();
     private Canvas canvas;
     private RenderSystem renderer;
     private AnimationTimer timer;
@@ -117,6 +120,13 @@ public final class TrainingReplayViewer extends Application {
                     header.startingCoins(), header.startingCapsules(), header.headStart(),
                     endlessV2, () -> died = true);
         }
+        Map<Integer, Replay.Action> reviveMap = new HashMap<>();
+        for (Replay.Event e : replay.events()) {
+            if (e.action() == Replay.Action.REVIVE_CAPSULE || e.action() == Replay.Action.REVIVE_COINS) {
+                reviveMap.put(e.tick(), e.action());
+            }
+        }
+        revives = reviveMap;
         input = new ScriptedInput(replay.events());
         showTitle(stage, runningTitle());
         render();
@@ -130,6 +140,16 @@ public final class TrainingReplayViewer extends Application {
         }
         elapsed += frameSeconds;
         while (elapsed >= TICK_SECONDS && !finished()) {
+            if (died) {
+                Replay.Action revive = revives.get(session.ticks());
+                if (revive == Replay.Action.REVIVE_CAPSULE && session.reviveWithCapsule()) {
+                    died = false;
+                } else if (revive == Replay.Action.REVIVE_COINS && session.reviveWithCoins()) {
+                    died = false;
+                } else {
+                    break;
+                }
+            }
             input.tick(session.ticks());
             if (input.isActionJustPressed(GameAction.JUMP)) {
                 jumpCommands++;
@@ -171,7 +191,8 @@ public final class TrainingReplayViewer extends Application {
     }
 
     private boolean finished() {
-        return died || session.ticks() >= replay.header().durationTicks();
+        return (died && !revives.containsKey(session.ticks()))
+                || session.ticks() >= replay.header().durationTicks();
     }
 
     private void render() {

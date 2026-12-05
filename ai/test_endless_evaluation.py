@@ -1,6 +1,7 @@
 import unittest
 
 from evaluate_endless import (
+    ItemDiagnosticsTracker,
     classify_greedy_death,
     classify_jump_failure,
     classify_lane_block_failure,
@@ -341,3 +342,68 @@ class EndlessEvaluationTest(unittest.TestCase):
             },
         }
         self.assertEqual(greedy_rule_action(magnet_on), KEEP)
+
+    def test_item_diagnostics_tracker_measures_detour_boost_magnet_and_capsule_risk(self):
+        empty = {k: 0 for k in ("MAGNET", "ENERGY_DRINK", "TREADMILL", "REVIVAL_CAPSULE", "RANDOM_ITEM")}
+
+        def mk_obs(lane, item_types, item_dists, magnet=0.0, boost=0.0, capsules=0):
+            return {
+                "lane": lane, "x": lane * 4.0, "speed": 24.0,
+                "obstacleDistances": [60.0, 60.0, 60.0],
+                "pickups": {
+                    "coinCounts30m": [0, 0, 0],
+                    "coinDistances": [60.0, 60.0, 60.0],
+                    "itemTypes": item_types,
+                    "itemDistances": item_dists,
+                    "magnetRemaining": magnet,
+                    "boostRemaining": boost,
+                    "multiplierRemaining": 0.0,
+                    "baseSpeed": 24.0,
+                    "capsules": capsules,
+                },
+            }
+
+        tracker = ItemDiagnosticsTracker()
+        # Step 1: Magnet off-lane in +1, switch right to take it; Treadmill off-lane in -1 ignored.
+        tracker.observe_step({
+            "tick": 0, "next_tick": 6, "action": RIGHT,
+            "observation": mk_obs(0, ["TREADMILL", "NONE", "MAGNET"], [20.0, 60.0, 18.0]),
+            "next_observation": mk_obs(1, ["TREADMILL", "NONE", "MAGNET"], [17.0, 60.0, 15.0]),
+            "pickups": empty, "revives": 0,
+        })
+        picked_mag = {**empty, "MAGNET": 1}
+        # Step 2: Picked up Magnet, now magnet=9.5, stay in lane +1 for 60 ticks.
+        tracker.observe_step({
+            "tick": 6, "next_tick": 66, "action": KEEP,
+            "observation": mk_obs(1, ["NONE", "NONE", "NONE"], [60.0, 60.0, 60.0], magnet=9.5),
+            "next_observation": mk_obs(1, ["NONE", "NONE", "NONE"], [60.0, 60.0, 60.0], magnet=8.5),
+            "pickups": picked_mag, "revives": 0,
+        })
+        # Step 3: Collect EnergyDrink -> boost activates and ends, then crash within 1s while holding capsule!
+        tracker.observe_step({
+            "tick": 66, "next_tick": 72, "action": KEEP,
+            "observation": mk_obs(1, ["NONE", "NONE", "NONE"], [60.0, 60.0, 60.0], magnet=0.0, boost=0.0, capsules=1),
+            "next_observation": mk_obs(1, ["NONE", "NONE", "NONE"], [60.0, 60.0, 60.0], magnet=0.0, boost=3.0, capsules=1),
+            "pickups": {**picked_mag, "ENERGY_DRINK": 1}, "revives": 0,
+        })
+        tracker.observe_step({
+            "tick": 240, "next_tick": 246, "action": KEEP,
+            "observation": mk_obs(1, ["NONE", "NONE", "NONE"], [60.0, 60.0, 60.0], magnet=0.0, boost=0.1, capsules=1),
+            "next_observation": mk_obs(1, ["NONE", "NONE", "NONE"], [60.0, 60.0, 60.0], magnet=0.0, boost=0.0, capsules=1),
+            "pickups": {**picked_mag, "ENERGY_DRINK": 1}, "revives": 1,
+        })
+        tracker.finish_episode(
+            terminated=True, terminal_tick=270,
+            terminal_observation=mk_obs(1, ["NONE", "NONE", "NONE"], [60.0, 60.0, 60.0], capsules=0),
+            terminal_pickups={**picked_mag, "ENERGY_DRINK": 1},
+        )
+        s = tracker.summary()
+        self.assertEqual(s["item_detour_rate"]["MAGNET"]["taken"], 1)
+        self.assertEqual(s["item_detour_rate"]["TREADMILL"]["taken"], 0)
+        self.assertEqual(s["item_detour_rate"]["TREADMILL"]["opportunities"], 1)
+        self.assertEqual(s["boost_collision_diagnostics"]["boost_activations"], 1)
+        self.assertEqual(s["boost_collision_diagnostics"]["collisions_within_1s_after_boost"], 1)
+        self.assertEqual(s["magnet_lane_change_diagnostics"]["magnet_lane_changes"], 0)
+        self.assertEqual(s["magnet_lane_change_diagnostics"]["non_magnet_lane_changes"], 1)
+        self.assertEqual(s["capsule_risk_diagnostics"]["hits_with_capsule"], 2)
+        self.assertEqual(s["capsule_risk_diagnostics"]["hits_without_capsule"], 0)

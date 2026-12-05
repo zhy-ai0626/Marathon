@@ -98,6 +98,7 @@ public final class TrainingRun {
     private final int tickLimit;
     private final boolean fiveActions;
     private final boolean pickupObs;
+    private final boolean autoCapsuleRevive;
     private final List<EntitySpec> obstacles;
     private final GameSession session;
     private final ReplayRecorder recorder;
@@ -105,6 +106,8 @@ public final class TrainingRun {
     private int firstUpcoming;
     private boolean died;
     private int revives;
+    private double firstDeathDistanceMeters = -1.0;
+    private boolean revivedThisStep;
 
     public TrainingRun(TrainingCourse course, long seed) {
         this(course, seed, course.tickLimit(), false);
@@ -118,6 +121,7 @@ public final class TrainingRun {
         this.tickLimit = tickLimit;
         this.fiveActions = fiveActions || course == TrainingCourse.MIXED_ACTIONS;
         this.pickupObs = false;
+        this.autoCapsuleRevive = false;
         obstacles = course.obstacles(seed, tickLimit);
         session = GameSession.forObstacleCourse(TrainingCourse.DIFFICULTY, seed, obstacles, false,
                 () -> died = true, startSpeedSeconds);
@@ -127,13 +131,15 @@ public final class TrainingRun {
                 null, null, false, 0, 0) : null;
     }
 
-    private TrainingRun(Config.Difficulty difficulty, long seed, int tickLimit, int startSpeedSeconds, boolean pickupObs) {
+    private TrainingRun(Config.Difficulty difficulty, long seed, int tickLimit, int startSpeedSeconds,
+                        boolean pickupObs, boolean autoCapsuleRevive) {
         Config.Difficulty diff = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
         this.tickLimit = tickLimit;
         this.fiveActions = true;
         this.pickupObs = pickupObs;
+        this.autoCapsuleRevive = autoCapsuleRevive;
         this.obstacles = null;
-        this.session = GameSession.forEndlessTraining(diff, seed, false, () -> died = true, startSpeedSeconds);
+        this.session = GameSession.forEndlessTraining(diff, seed, false, this::onPlayerDied, startSpeedSeconds);
         this.recorder = startSpeedSeconds == 0
                 ? new ReplayRecorder(seed, GameMode.ENDLESS.name(), diff.name(),
                         TrackTheme.CLASSIC_UKIYO_E.name(), PlayerSkin.CLASSIC.id(),
@@ -154,10 +160,16 @@ public final class TrainingRun {
     /** Creates a headless Endless v2 episode with optional pickup/coin observations. */
     public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit,
                                          int startSpeedSeconds, boolean pickupObs) {
+        return forEndless(difficulty, seed, tickLimit, startSpeedSeconds, pickupObs, false);
+    }
+
+    /** Creates a headless Endless v2 episode with optional pickup observations and auto capsule revive. */
+    public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit,
+                                         int startSpeedSeconds, boolean pickupObs, boolean autoCapsuleRevive) {
         if (tickLimit <= 0 || tickLimit > Replay.MAX_DURATION_TICKS) {
             throw new IllegalArgumentException("Invalid endless episode tick limit: " + tickLimit);
         }
-        return new TrainingRun(difficulty, seed, tickLimit, startSpeedSeconds, pickupObs);
+        return new TrainingRun(difficulty, seed, tickLimit, startSpeedSeconds, pickupObs, autoCapsuleRevive);
     }
 
     public int score() {
@@ -180,8 +192,29 @@ public final class TrainingRun {
         return revives;
     }
 
+    public double firstDeathDistanceMeters() {
+        return firstDeathDistanceMeters >= 0.0 ? firstDeathDistanceMeters : session.player().getZ();
+    }
+
     public boolean pickupObsEnabled() {
         return pickupObs;
+    }
+
+    private void onPlayerDied() {
+        if (firstDeathDistanceMeters < 0.0) {
+            firstDeathDistanceMeters = session.player().getZ();
+        }
+        if (autoCapsuleRevive && revives < 1 && session.canCapsuleRevive()) {
+            if (session.reviveWithCapsule()) {
+                revives++;
+                revivedThisStep = true;
+                if (recorder != null) {
+                    recorder.markRevive(true, session.ticks());
+                }
+                return;
+            }
+        }
+        died = true;
     }
 
     GameSession session() {
@@ -200,6 +233,7 @@ public final class TrainingRun {
             throw new IllegalArgumentException("This course only accepts actions 0, 1, and 2.");
         }
         double startZ = session.player().getZ();
+        revivedThisStep = false;
         for (int i = 0; i < TICKS_PER_ACTION && !finished(); i++) {
             input.tick(i == 0 ? action : Action.KEEP);
             if (recorder != null) {
@@ -208,7 +242,10 @@ public final class TrainingRun {
             session.update(Config.FIXED_TIMESTEP_SECONDS, input);
         }
         double reward = (session.player().getZ() - startZ) / 10.0;
-        return result(died ? reward - 1.0 : reward);
+        if (died || revivedThisStep) {
+            reward -= 1.0;
+        }
+        return result(reward);
     }
 
     public Replay replay() {

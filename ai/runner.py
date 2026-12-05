@@ -76,7 +76,7 @@ class Runner:
         return response
 
     def reset(self, seed, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False,
-              start_speed_seconds=None, difficulty=None, pickup_obs=False):
+              start_speed_seconds=None, difficulty=None, pickup_obs=False, auto_capsule_revive=False):
         fields = {"seed": str(seed), "course": course}
         if duration_seconds is not None:
             fields["durationSeconds"] = duration_seconds
@@ -88,6 +88,8 @@ class Runner:
             fields["difficulty"] = difficulty
         if pickup_obs:
             fields["pickupObs"] = True
+        if auto_capsule_revive:
+            fields["autoCapsuleRevive"] = True
         return self._request("reset", **fields)
 
     def step(self, action):
@@ -220,7 +222,8 @@ def greedy_rule_action(observation):
 
 
 def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=None,
-                five_actions=False, difficulty=None, pickup_obs=False, decision_trace=None):
+                five_actions=False, difficulty=None, pickup_obs=False, auto_capsule_revive=False,
+                decision_trace=None):
     reset_options = {}
     if duration_seconds is not None:
         reset_options["duration_seconds"] = duration_seconds
@@ -230,6 +233,8 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=
         reset_options["difficulty"] = difficulty
     if pickup_obs:
         reset_options["pickup_obs"] = True
+    if auto_capsule_revive:
+        reset_options["auto_capsule_revive"] = True
     result = runner.reset(seed, course, **reset_options)
     lane_changes = ignored_edge_actions = 0
     jump_actions = slide_actions = 0
