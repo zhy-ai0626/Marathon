@@ -241,6 +241,59 @@ python3 ai/evaluate_robustness_repair.py test \
 
 训练和测试各使用一个新输出目录。训练日志中的 `curriculum.json` 记录各档实际起跑次数，`checkpoint-validation.csv` 记录各检查点的验证指标。测试只载入已按验证集锁定并校验过的检查点，逐局记录和汇总保存在测试目录中。
 
+## 真实无尽评估与单因素修复
+
+### 正式无尽基准测试
+
+`ai/evaluate_endless.py` 在真实 `ENDLESS` 模式（`MEDIUM`、单局最长 120 秒、五动作接口与实况障碍观察）上使用同一批种子配对评估规则策略、当前最终 DQN 和候选 A，保存逐局 CSV（含平均距离、30 秒存活率、800 米到达率和碰撞原因）、汇总表、撞车前 15 步决策轨迹（`decisions.jsonl.gz`）、跳跃轨迹诊断（`diagnosis.json`）与典型回放（`replays/`）。
+
+```bash
+python3 ai/evaluate_endless.py --output ai/artifacts/endless-baseline
+```
+
+在基线种子 `80000..80099` 上：
+
+| 策略 | 平均距离（米） | 30 秒存活 | 800 米到达 | 碰撞（跳 / 滑 / 封道 / 集装箱） |
+| --- | ---: | ---: | ---: | --- |
+| 规则 | 258.14 | 3/100 | 1/100 | 31 / 12 / 53 / 4 |
+| 当前最终 DQN | 101.71 | 0/100 | 0/100 | 64 / 16 / 19 / 1 |
+| 候选 A | 107.30 | 0/100 | 0/100 | 73 / 17 / 8 / 2 |
+
+候选 A 在 `MIXED_ACTIONS` 的高速收益未能迁移到真实无尽。`diagnosis.json` 与离线反事实探针定位了同一根因：模型**能看到**单道低障碍（`unseen_obstacle` 仅 1/64 与 0/73），但接地时有 `49/64`（当前最终）和 `55/73`（候选 A）未发出跳跃指令（`no_jump_command`）；把这些单道观测的另外两道补齐为 `MIXED_ACTIONS` 风格的对称三道低障碍后，`49/49` 和 `34/55` 立即改选跳跃。
+
+### 单因素修复与独立验收
+
+保持网络结构、25 维观察编码、边界屏蔽与动作成本 `(0.24, 0.08, 0.24)` 完全不变，仅将训练课程调整为 `55% ENDLESS (81000..81999) + 30% MIXED_ACTIONS + 15% LANE_BLOCKS`，从候选 A 起继续训练 60 万步，并在 `82000..82049`（真实无尽）与 `71100..71349`（固定三项验证）联合选型（选中第 `460,000` 步，`endless_val = 294.37 m`）。
+
+```bash
+python3 ai/train_endless_repair.py --output ai/artifacts/endless-repair
+python3 ai/evaluate_endless.py \
+  --output ai/artifacts/endless-repair/test-endless-83000 \
+  --seed-start 83000 --episodes 100 --duration-seconds 120 --difficulty MEDIUM \
+  --extra-model endless_repaired=ai/artifacts/endless-repair/model.pt
+python3 ai/train_endless_repair.py \
+  --test-fixed ai/artifacts/endless-repair/test-fixed \
+  --repaired-model ai/artifacts/endless-repair/model.pt
+python3 ai/build_endless_showcase.py
+```
+
+独立新种子 `83000..83099` 真实无尽结果与 `75000..78099` 固定回归结果：
+
+| 策略 | 真实无尽平均距离（米） | 30 秒存活 | 800 米到达 | 跳跃碰撞 | 混合 30 秒 | 混合 120 秒 | 封道 30 秒 | 连续换道 30 秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 规则 | 255.99 | 0/100 | 0/100 | 25 | 100/100 · 21.40 | 100/100 · 114.12 | 100/100 · 13.30 | 100/100 · 33.16 |
+| 当前最终 DQN | 92.42 | 0/100 | 0/100 | 67 | 100/100 · 33.89 | 20/100 · 113.34 | 33/100 · 39.69 | 100/100 · 102.21 |
+| 候选 A | 103.07 | 0/100 | 0/100 | 79 | 100/100 · 36.45 | 100/100 · 194.58 | 88/100 · 50.86 | 100/100 · 127.25 |
+| **修复版 (`endless_repaired`)** | **292.96** | **4/100** | **1/100** | **17** | **100/100 · 43.06** | **100/100 · 173.34** | **100/100 · 36.86** | **96/100 · 78.10** |
+
+完整对照演示报告与可直接回放的录像列表见 `ai/artifacts/endless-showcase/SHOWCASE.md`：
+
+```bash
+python3 ai/runner.py --view ai/artifacts/endless-showcase/replays/83007-candidate_a.replay.json
+python3 ai/runner.py --view ai/artifacts/endless-showcase/replays/83007-endless_repaired.replay.json
+python3 ai/runner.py --view ai/artifacts/endless-showcase/replays/83004-endless_repaired.replay.json
+```
+
 ## 训练接口
 
 `dqn.py` 与基线共用 `runner.py` 的 `Runner.reset(seed)` 和 `Runner.step(action)`。每个 `Runner` 拥有自己的 Java 进程，同一进程顺序运行不同回合。
