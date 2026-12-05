@@ -38,4 +38,10 @@ public class MovingObstacle extends Obstacle {
         double omega = 2.0 * Math.PI / SWEEP_PERIOD_SECONDS;
         setX(centerX + SWEEP_AMPLITUDE * Math.sin(omega * time));
     }
+
+    /** Predicts the horizontal center X after {@code deltaWorldSeconds} of world-scaled time. */
+    public double predictXAfterWorldTime(double deltaWorldSeconds) {
+        double omega = 2.0 * Math.PI / SWEEP_PERIOD_SECONDS;
+        return centerX + SWEEP_AMPLITUDE * Math.sin(omega * (time + deltaWorldSeconds));
+    }
 }

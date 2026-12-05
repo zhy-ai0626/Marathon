@@ -11,7 +11,7 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 
 from dqn import load_policy
-from runner import JUMP, PHYSICS_TICKS_PER_SECOND, ROOT, Runner, java_command, mixed_rule_action, run_episode
+from runner import JUMP, LEFT, PHYSICS_TICKS_PER_SECOND, RIGHT, ROOT, Runner, java_command, mixed_rule_action, run_episode
 
 
 ARTIFACTS = ROOT / "ai" / "artifacts"
@@ -25,6 +25,11 @@ TRACE_WINDOW = 15
 SURVIVAL_30S_TICKS = 30 * PHYSICS_TICKS_PER_SECOND
 TARGET_DISTANCE_M = 800.0
 JUMP_APPROACH_WINDOW_M = 20.0
+LANE_BLOCK_APPROACH_WINDOW_M = 25.0
+LANE_BLOCK_SWITCH_WINDOW_M = 30.0
+LANE_BLOCK_SEEN_STEPS = 3
+LANE_BLOCK_SWITCH_STEPS = 5
+LANE_BLOCK_OSCILLATION_STEPS = 10
 
 
 def file_record(path: Path) -> dict[str, str]:
@@ -116,6 +121,127 @@ def classify_jump_failure(before_collision: list[dict], terminal_observation: di
     }
 
 
+def _sees_lane_block(obs: dict, lane: int, max_dist: float) -> bool:
+    obs_types = obs.get("obstacleTypes") or []
+    obs_dists = obs.get("obstacleDistances") or []
+    lane_idx = lane + 1
+    if len(obs_types) != 3 or len(obs_dists) != 3 or not 0 <= lane_idx < 3:
+        return False
+    return obs_types[lane_idx] == "LANE_BLOCK" and float(obs_dists[lane_idx]) <= max_dist
+
+
+def classify_lane_block_failure(before_collision: list[dict], terminal_observation: dict,
+                                collision_type: str = "CHANGE_LANE") -> dict:
+    """Classify why a CHANGE_LANE or CONTAINER collision happened from its pre-collision trajectory."""
+    term_lane = int(terminal_observation.get("lane", 0))
+    term_x = float(terminal_observation.get("x", term_lane * 4.0))
+    check_lanes = {term_lane}
+    if before_collision:
+        prev_lane = int(before_collision[-1]["observation"]["lane"])
+        if prev_lane != term_lane and abs(term_x - prev_lane * 4.0) <= 2.5:
+            check_lanes.add(prev_lane)
+
+    last_obs = before_collision[-1]["observation"] if before_collision else terminal_observation
+    seen_window = before_collision[-LANE_BLOCK_SEEN_STEPS:]
+    if not any(
+        _sees_lane_block(step["observation"], lane, LANE_BLOCK_APPROACH_WINDOW_M)
+        for step in seen_window
+        for lane in check_lanes
+    ):
+        return {
+            "bucket": "unseen_block",
+            "collision_type": collision_type,
+            "seen_at_terminal": any(
+                _sees_lane_block(terminal_observation, lane, LANE_BLOCK_APPROACH_WINDOW_M)
+                for lane in check_lanes
+            ),
+            "term_lane": term_lane,
+            "term_x": round(term_x, 4),
+            "last_lane": int(last_obs.get("lane", 0)),
+            "last_obstacle_types": last_obs.get("obstacleTypes"),
+            "last_obstacle_distances": [round(float(d), 3) for d in (last_obs.get("obstacleDistances") or [])],
+            "speed": round(float(last_obs.get("speed", 0.0)), 4),
+        }
+
+    recent = before_collision[-LANE_BLOCK_OSCILLATION_STEPS:]
+    deltas = [
+        int(s["next_observation"]["lane"]) - int(s["observation"]["lane"])
+        for s in recent
+        if int(s["next_observation"]["lane"]) != int(s["observation"]["lane"])
+    ]
+    if any(a * b < 0 for a, b in zip(deltas, deltas[1:])):
+        raw_lanes = [int(s["observation"]["lane"]) for s in recent] + [term_lane]
+        lane_sequence = []
+        for lane in raw_lanes:
+            if not lane_sequence or lane_sequence[-1] != lane:
+                lane_sequence.append(lane)
+        return {
+            "bucket": "oscillation",
+            "collision_type": collision_type,
+            "deltas": deltas,
+            "lane_sequence": lane_sequence,
+            "term_lane": term_lane,
+            "last_obstacle_types": last_obs.get("obstacleTypes"),
+            "last_obstacle_distances": [round(float(d), 3) for d in (last_obs.get("obstacleDistances") or [])],
+            "speed": round(float(last_obs.get("speed", 0.0)), 4),
+        }
+
+    for step in reversed(before_collision[-LANE_BLOCK_SWITCH_STEPS:]):
+        from_lane = int(step["observation"]["lane"])
+        to_lane = int(step["next_observation"]["lane"])
+        if to_lane == term_lane and from_lane != term_lane:
+            if _sees_lane_block(step["observation"], term_lane, LANE_BLOCK_SWITCH_WINDOW_M):
+                src_idx = from_lane + 1
+                dst_idx = term_lane + 1
+                obs_at_switch = step["observation"]
+                return {
+                    "bucket": "switched_into_block",
+                    "collision_type": collision_type,
+                    "from_lane": from_lane,
+                    "to_lane": term_lane,
+                    "target_gap_at_switch": round(float(obs_at_switch["obstacleDistances"][dst_idx]), 4),
+                    "source_gap_at_switch": round(float(obs_at_switch["obstacleDistances"][src_idx]), 4),
+                    "source_type_at_switch": obs_at_switch["obstacleTypes"][src_idx],
+                    "speed": round(float(obs_at_switch.get("speed", 0.0)), 4),
+                }
+            break
+
+    last_seen_gap = None
+    for step in reversed(seen_window):
+        matching_gaps = [
+            float(step["observation"]["obstacleDistances"][lane + 1])
+            for lane in check_lanes
+            if _sees_lane_block(step["observation"], lane, LANE_BLOCK_APPROACH_WINDOW_M)
+        ]
+        if matching_gaps:
+            last_seen_gap = min(matching_gaps)
+            break
+
+    attempted_switch = any(int(s["action"]) in (LEFT, RIGHT) for s in seen_window)
+    last_types = last_obs.get("obstacleTypes") or []
+    last_dists = last_obs.get("obstacleDistances") or []
+    all_three_lanes_blocked = (
+        len(last_types) == 3
+        and len(last_dists) == 3
+        and all(
+            last_types[i] == "LANE_BLOCK" and float(last_dists[i]) <= LANE_BLOCK_APPROACH_WINDOW_M
+            for i in range(3)
+        )
+    )
+    return {
+        "bucket": "late_or_no_switch",
+        "collision_type": collision_type,
+        "last_lane": int(last_obs.get("lane", 0)),
+        "term_lane": term_lane,
+        "last_seen_gap": round(last_seen_gap, 4) if last_seen_gap is not None else None,
+        "attempted_switch": attempted_switch,
+        "all_three_lanes_blocked": all_three_lanes_blocked,
+        "last_obstacle_types": last_obs.get("obstacleTypes"),
+        "last_obstacle_distances": [round(float(d), 3) for d in (last_obs.get("obstacleDistances") or [])],
+        "speed": round(float(last_obs.get("speed", 0.0)), 4),
+    }
+
+
 def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
     summaries = []
     for policy in policy_order:
@@ -159,14 +285,18 @@ def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
 
 
 def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int,
-             difficulty: str, checkpoints: dict[str, Path], force: bool = False) -> dict:
+             difficulty: str, checkpoints: dict[str, Path], force: bool = False,
+             include_rule: bool = True) -> dict:
     if output.exists():
         if not force:
             raise FileExistsError(f"Output directory already exists: {output}")
         shutil.rmtree(output)
 
     records = {name: file_record(path) for name, path in checkpoints.items()}
-    policies = {"rule": mixed_rule_action, **{name: load_policy(path) for name, path in checkpoints.items()}}
+    policies = {}
+    if include_rule:
+        policies["rule"] = mixed_rule_action
+    policies.update({name: load_policy(path) for name, path in checkpoints.items()})
     policy_order = list(policies.keys())
 
     replays_dir = output / "replays"
@@ -184,6 +314,9 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
 
     episode_rows = []
     diagnosis_buckets: dict[str, dict[str, list[dict]]] = {
+        name: defaultdict(list) for name in policy_order
+    }
+    lane_block_buckets: dict[str, dict[str, list[dict]]] = {
         name: defaultdict(list) for name in policy_order
     }
     collision_counts: dict[str, Counter] = {name: Counter() for name in policy_order}
@@ -255,6 +388,7 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                     collision_counts[name][collision_type] += 1
                     before = list(recent)
                     jump_diag = None
+                    lane_block_diag = None
                     if collision_type == "JUMP":
                         jump_diag = classify_jump_failure(
                             before, obs, unconsumed_jump_actions=row["unconsumed_jump_actions"]
@@ -268,6 +402,19 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                             **jump_diag,
                             "tail_steps": before[-5:],
                         })
+                    elif collision_type in ("CHANGE_LANE", "CONTAINER"):
+                        lane_block_diag = classify_lane_block_failure(
+                            before, obs, collision_type=collision_type
+                        )
+                        lane_block_buckets[name][lane_block_diag["bucket"]].append({
+                            "seed": seed,
+                            "ticks": ticks,
+                            "elapsed_seconds": row["elapsed_seconds"],
+                            "distance_m": row["distance_m"],
+                            "end_speed_mps": row["end_speed_mps"],
+                            **lane_block_diag,
+                            "tail_steps": before[-5:],
+                        })
 
                     decisions_file.write(json.dumps({
                         "seed": seed,
@@ -277,12 +424,16 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                         "elapsed_seconds": row["elapsed_seconds"],
                         "collision_type": collision_type,
                         "jump_diagnosis": jump_diag,
+                        "lane_block_diagnosis": lane_block_diag,
                         "terminal_observation": obs,
                         "before_collision": before,
                     }, separators=(",", ":")) + "\n")
 
                     if name != "rule":
-                        bucket = jump_diag["bucket"] if jump_diag is not None else None
+                        bucket = (
+                            jump_diag["bucket"] if jump_diag is not None
+                            else (lane_block_diag["bucket"] if lane_block_diag is not None else None)
+                        )
                         fail_key = (name, collision_type, bucket)
                         if fail_key not in saved_failure_keys:
                             if replay_text is None:
@@ -329,10 +480,29 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                     for item in items[:5]
                 ],
             }
+        lb_buckets = lane_block_buckets[name]
+        lb_total = sum(len(items) for items in lb_buckets.values())
+        lb_summary = {}
+        for bucket, items in lb_buckets.items():
+            entry = {
+                "count": len(items),
+                "by_collision_type": dict(Counter(item["collision_type"] for item in items)),
+            }
+            if any("all_three_lanes_blocked" in item for item in items):
+                entry["all_three_lanes_blocked_count"] = sum(1 for item in items if item.get("all_three_lanes_blocked"))
+            if any("attempted_switch" in item for item in items):
+                entry["attempted_switch_count"] = sum(1 for item in items if item.get("attempted_switch"))
+            entry["samples"] = [
+                {k: v for k, v in item.items() if k != "tail_steps"}
+                for item in items[:8]
+            ]
+            lb_summary[bucket] = entry
         diagnosis["policies"][name] = {
             "collision_counts": dict(collision_counts[name]),
             "jump_collision_total": jump_total,
             "jump_buckets": bucket_summary,
+            "lane_block_collision_total": lb_total,
+            "lane_block_buckets": lb_summary,
         }
     (output / "diagnosis.json").write_text(json.dumps(diagnosis, indent=2) + "\n", encoding="utf-8")
 
@@ -358,12 +528,16 @@ def main():
     parser.add_argument("--difficulty", choices=("EASY", "MEDIUM", "HARD"), default=DEFAULT_DIFFICULTY)
     parser.add_argument("--current-model", type=Path, default=CURRENT_MODEL)
     parser.add_argument("--candidate-a-model", type=Path, default=CANDIDATE_A_MODEL)
+    parser.add_argument("--skip-current", action="store_true")
     parser.add_argument("--skip-candidate-a", action="store_true")
+    parser.add_argument("--skip-rule", action="store_true")
     parser.add_argument("--extra-model", action="append", default=[], metavar="NAME=PATH")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
-    checkpoints = {"current_final": args.current_model}
+    checkpoints = {}
+    if not args.skip_current:
+        checkpoints["current_final"] = args.current_model
     if not args.skip_candidate_a:
         checkpoints["candidate_a"] = args.candidate_a_model
     checkpoints.update(parse_extra_models(args.extra_model))
@@ -379,6 +553,7 @@ def main():
         difficulty=args.difficulty,
         checkpoints=checkpoints,
         force=args.force,
+        include_rule=not args.skip_rule,
     )
 
 

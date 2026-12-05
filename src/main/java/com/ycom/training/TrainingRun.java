@@ -5,6 +5,7 @@ import com.ycom.core.Config;
 import com.ycom.core.GameMode;
 import com.ycom.core.TimeManager;
 import com.ycom.entity.GameObject;
+import com.ycom.entity.MovingObstacle;
 import com.ycom.entity.Obstacle;
 import com.ycom.entity.Player;
 import com.ycom.replay.Replay;
@@ -228,8 +229,8 @@ public final class TrainingRun {
                 continue;
             }
             if (method == Obstacle.AvoidMethod.CONTAINER
-                    && player.floorY() > 0.0
-                    && obs.getZ() - obs.getDepth() / 2.0 <= playerFront) {
+                    && ((player.floorY() > 0.0 && obs.getZ() - obs.getDepth() / 2.0 <= playerFront)
+                            || hasAccessibleRamp(obs, playerFront))) {
                 continue;
             }
             double halfDepth = obs.getDepth() / 2.0;
@@ -246,6 +247,33 @@ public final class TrainingRun {
                 case CHANGE_LANE, CONTAINER -> "LANE_BLOCK";
                 case RAMP -> "NONE";
             };
+            if (obs instanceof MovingObstacle moving) {
+                double enterWorldT = Math.max(0.0, (moving.getZ() - halfDepth - playerFront) / Config.BASE_SPEED);
+                double exitWorldT = Math.max(enterWorldT, (moving.getZ() + halfDepth - playerRear) / Config.BASE_SPEED);
+                double minX = Double.POSITIVE_INFINITY;
+                double maxX = Double.NEGATIVE_INFINITY;
+                int samples = 5;
+                for (int s = 0; s <= samples; s++) {
+                    double dt = enterWorldT + (exitWorldT - enterWorldT) * s / samples;
+                    double px = moving.predictXAfterWorldTime(dt);
+                    minX = Math.min(minX, px);
+                    maxX = Math.max(maxX, px);
+                }
+                double hitHalfWidth = (moving.getWidth() + Config.PLAYER_WIDTH) / 2.0 + 0.15;
+                for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
+                    double laneX = lane * Config.LANE_WIDTH;
+                    if (laneX >= minX - hitHalfWidth && laneX <= maxX + hitHalfWidth) {
+                        int laneIndex = lane - Config.MIN_LANE;
+                        if (distance < distances.get(laneIndex)) {
+                            distances.set(laneIndex, distance);
+                            if (fiveActions) {
+                                types.set(laneIndex, mappedType);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             double laneTolerance = Math.max(Config.LANE_WIDTH / 2.0, (obs.getWidth() + Config.PLAYER_WIDTH) / 2.0);
             for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
                 if (Math.abs(obs.getX() - lane * Config.LANE_WIDTH) <= laneTolerance) {
@@ -259,6 +287,25 @@ public final class TrainingRun {
                 }
             }
         }
+    }
+
+    private boolean hasAccessibleRamp(Obstacle container, double playerFront) {
+        double containerFront = container.getZ() - container.getDepth() / 2.0;
+        if (playerFront >= containerFront - 1.0) {
+            return false;
+        }
+        for (GameObject obj : session.worldObjects()) {
+            if (!obj.isActive() || !(obj instanceof Obstacle ramp)
+                    || ramp.avoidMethod() != Obstacle.AvoidMethod.RAMP) {
+                continue;
+            }
+            if (Math.abs(ramp.getX() - container.getX()) <= 0.5
+                    && ramp.getZ() < container.getZ()
+                    && container.getZ() - ramp.getZ() <= Config.RAMP_Z_OFFSET + 1.5) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean passed(EntitySpec obstacle, double playerRear) {

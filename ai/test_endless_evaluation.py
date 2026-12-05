@@ -1,7 +1,7 @@
 import unittest
 
-from evaluate_endless import classify_jump_failure, summarize_episodes
-from runner import JUMP, KEEP
+from evaluate_endless import classify_jump_failure, classify_lane_block_failure, summarize_episodes
+from runner import JUMP, KEEP, LEFT, RIGHT
 
 
 class EndlessEvaluationTest(unittest.TestCase):
@@ -87,3 +87,93 @@ class EndlessEvaluationTest(unittest.TestCase):
         self.assertEqual(row["reached_800m_rate"], 0.5)
         self.assertEqual(row["collision_jump"], 1)
         self.assertEqual(row["collision_change_lane"], 1)
+
+    def test_classify_lane_block_failure_covers_all_four_buckets(self):
+        def step(tick, action, lane, types, dists, next_lane=None, speed=24.0):
+            nl = lane if next_lane is None else next_lane
+            return {
+                "tick": tick,
+                "action": action,
+                "observation": {
+                    "lane": lane,
+                    "x": lane * 4.0,
+                    "y": 0.0,
+                    "speed": speed,
+                    "sliding": False,
+                    "obstacleDistances": dists,
+                    "obstacleTypes": types,
+                },
+                "next_observation": {
+                    "lane": nl,
+                    "x": nl * 4.0,
+                    "y": 0.0,
+                    "speed": speed,
+                    "sliding": False,
+                    "obstacleDistances": dists,
+                    "obstacleTypes": types,
+                },
+            }
+
+        unseen = classify_lane_block_failure(
+            before_collision=[
+                step(100, KEEP, 0, ["NONE", "NONE", "NONE"], [60.0, 60.0, 60.0]),
+                step(106, KEEP, 0, ["NONE", "JUMP_OBSTACLE", "NONE"], [60.0, 10.0, 60.0]),
+            ],
+            terminal_observation={
+                "lane": 0, "x": 0.0, "speed": 24.0,
+                "obstacleTypes": ["NONE", "LANE_BLOCK", "NONE"],
+                "obstacleDistances": [60.0, 0.0, 60.0],
+            },
+        )
+        self.assertEqual(unseen["bucket"], "unseen_block")
+        self.assertTrue(unseen["seen_at_terminal"])
+
+        oscillation = classify_lane_block_failure(
+            before_collision=[
+                step(200, RIGHT, 0, ["NONE", "LANE_BLOCK", "NONE"], [60.0, 18.0, 60.0], next_lane=1),
+                step(206, KEEP, 1, ["NONE", "LANE_BLOCK", "LANE_BLOCK"], [60.0, 15.0, 14.0]),
+                step(212, LEFT, 1, ["NONE", "LANE_BLOCK", "LANE_BLOCK"], [60.0, 12.0, 11.0], next_lane=0),
+                step(218, KEEP, 0, ["NONE", "LANE_BLOCK", "LANE_BLOCK"], [60.0, 5.0, 8.0]),
+            ],
+            terminal_observation={"lane": 0, "x": 0.0, "speed": 24.0},
+        )
+        self.assertEqual(oscillation["bucket"], "oscillation")
+        self.assertEqual(oscillation["deltas"], [1, -1])
+        self.assertEqual(oscillation["lane_sequence"], [0, 1, 0])
+
+        switched_into = classify_lane_block_failure(
+            before_collision=[
+                step(300, KEEP, 0, ["NONE", "NONE", "LANE_BLOCK"], [60.0, 40.0, 12.0]),
+                step(306, RIGHT, 0, ["NONE", "NONE", "LANE_BLOCK"], [60.0, 40.0, 8.0], next_lane=1),
+                step(312, KEEP, 1, ["NONE", "NONE", "LANE_BLOCK"], [60.0, 40.0, 2.0]),
+            ],
+            terminal_observation={"lane": 1, "x": 4.0, "speed": 24.0},
+        )
+        self.assertEqual(switched_into["bucket"], "switched_into_block")
+        self.assertEqual(switched_into["from_lane"], 0)
+        self.assertEqual(switched_into["to_lane"], 1)
+        self.assertEqual(switched_into["target_gap_at_switch"], 8.0)
+
+        late_no_switch = classify_lane_block_failure(
+            before_collision=[
+                step(400, KEEP, 0, ["NONE", "LANE_BLOCK", "NONE"], [60.0, 8.0, 60.0]),
+                step(406, KEEP, 0, ["NONE", "LANE_BLOCK", "NONE"], [60.0, 4.0, 60.0]),
+            ],
+            terminal_observation={"lane": 0, "x": 0.0, "speed": 24.0},
+        )
+        self.assertEqual(late_no_switch["bucket"], "late_or_no_switch")
+        self.assertEqual(late_no_switch["last_seen_gap"], 4.0)
+        self.assertFalse(late_no_switch["attempted_switch"])
+        self.assertFalse(late_no_switch["all_three_lanes_blocked"])
+
+        late_attempted_all_blocked = classify_lane_block_failure(
+            before_collision=[
+                step(500, LEFT, 0, ["LANE_BLOCK", "LANE_BLOCK", "LANE_BLOCK"], [10.0, 4.0, 12.0], next_lane=0),
+            ],
+            terminal_observation={"lane": 0, "x": 0.0, "speed": 24.0},
+            collision_type="CONTAINER",
+        )
+        self.assertEqual(late_attempted_all_blocked["bucket"], "late_or_no_switch")
+        self.assertEqual(late_attempted_all_blocked["collision_type"], "CONTAINER")
+        self.assertTrue(late_attempted_all_blocked["attempted_switch"])
+        self.assertTrue(late_attempted_all_blocked["all_three_lanes_blocked"])

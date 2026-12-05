@@ -85,12 +85,11 @@ class TrainingEndlessTest {
         TrainingRun run = TrainingRun.forEndless(Config.Difficulty.MEDIUM, 1L, 600);
         var session = run.session();
 
-        // Moving obstacle sweeping around x=0 (after 6 ticks x~0.96) stays mapped to lane 0,
-        // and one sweeping around x=2.0 (after 6 ticks x~2.96) maps to lane 1 instead of vanishing.
-        session.addWorldObject(new MovingObstacle(0.0, 22.0));
-        session.addWorldObject(new MovingObstacle(2.0, 24.0));
+        // Moving obstacle sweeping around x=0 reaches x~+4.0 at player arrival (~0.65-1.0s ahead),
+        // so lane +1 must be marked LANE_BLOCK even while the sweeper is still near center x=0.
+        session.addWorldObject(new MovingObstacle(0.0, 17.5));
 
-        // Ramp in lane -1 should be omitted, while ground-level container appears as LANE_BLOCK.
+        // Container paired with an accessible ramp in lane -1 ahead of the player stays open ("NONE").
         session.addWorldObject(new Obstacle(-Config.LANE_WIDTH, 0.0, 20.0,
                 Config.RAMP_WIDTH, Config.RAMP_HEIGHT, Config.RAMP_DEPTH,
                 Color.GRAY, Obstacle.AvoidMethod.RAMP));
@@ -98,13 +97,35 @@ class TrainingEndlessTest {
                 Config.LANE_BLOCK_WIDTH, Config.LANE_BLOCK_HEIGHT, Config.LANE_BLOCK_DEPTH,
                 Color.DARKBLUE, Obstacle.AvoidMethod.CONTAINER));
 
+        // Standalone container without a ramp in lane 0 IS a real barrier ("LANE_BLOCK").
+        session.addWorldObject(new Obstacle(0.0, 0.0, 25.5,
+                Config.LANE_BLOCK_WIDTH, Config.LANE_BLOCK_HEIGHT, Config.LANE_BLOCK_DEPTH,
+                Color.DARKBLUE, Obstacle.AvoidMethod.CONTAINER));
+
         TrainingRun.Result next = run.step(TrainingRun.Action.KEEP);
         List<String> types = next.observation().obstacleTypes();
-        assertEquals("LANE_BLOCK", types.get(0));
+        assertEquals("NONE", types.get(0));
         assertEquals("LANE_BLOCK", types.get(1));
         assertEquals("LANE_BLOCK", types.get(2));
-        // Ramp at z=20 must NOT shadow the container at z=25.5 (playerZ is ~2.0, front ~2.5).
-        assertTrue(next.observation().obstacleDistances().get(0) > 18.0,
-                "ramp should be ignored so container distance is reported, was " + next.observation().obstacleDistances().get(0));
+        assertTrue(next.observation().obstacleDistances().get(1) > 18.0,
+                "standalone container distance should be reported, was " + next.observation().obstacleDistances().get(1));
+    }
+
+    @Test
+    void liveObservationReportsRampContainerAsBlockedOncePlayerPassesRampOnGround() {
+        TrainingRun run = TrainingRun.forEndless(Config.Difficulty.MEDIUM, 1L, 600);
+        var session = run.session();
+
+        // Container + ramp in lane 0 where player has already passed the ramp entrance at ground level
+        // (stepped LEFT off lane 0 so floorY == 0.0 while playerFront >= containerFront - 1.0).
+        session.addWorldObject(new Obstacle(0.0, 0.0, 0.5,
+                Config.RAMP_WIDTH, Config.RAMP_HEIGHT, Config.RAMP_DEPTH,
+                Color.GRAY, Obstacle.AvoidMethod.RAMP));
+        session.addWorldObject(new Obstacle(0.0, 0.0, 6.0,
+                Config.LANE_BLOCK_WIDTH, Config.LANE_BLOCK_HEIGHT, Config.LANE_BLOCK_DEPTH,
+                Color.DARKBLUE, Obstacle.AvoidMethod.CONTAINER));
+
+        TrainingRun.Result next = run.step(TrainingRun.Action.LEFT);
+        assertEquals("LANE_BLOCK", next.observation().obstacleTypes().get(1));
     }
 }
