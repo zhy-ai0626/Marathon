@@ -128,4 +128,48 @@ class TrainingEndlessTest {
         TrainingRun.Result next = run.step(TrainingRun.Action.LEFT);
         assertEquals("LANE_BLOCK", next.observation().obstacleTypes().get(1));
     }
+
+    @Test
+    void liveObservationKeepsRampContainerOpenAcrossTopOfRampDeadZone() {
+        TrainingRun run = TrainingRun.forEndless(Config.Difficulty.MEDIUM, 1L, 600);
+        var session = run.session();
+
+        // Ramp center at z=10.0 (spans z=8..12), container center at z=15.5 (front at z=12.0).
+        session.addWorldObject(new Obstacle(0.0, 0.0, 10.0,
+                Config.RAMP_WIDTH, Config.RAMP_HEIGHT, Config.RAMP_DEPTH,
+                Color.GRAY, Obstacle.AvoidMethod.RAMP));
+        session.addWorldObject(new Obstacle(0.0, 0.0, 15.5,
+                Config.LANE_BLOCK_WIDTH, Config.LANE_BLOCK_HEIGHT, Config.LANE_BLOCK_DEPTH,
+                Color.DARKBLUE, Obstacle.AvoidMethod.CONTAINER));
+
+        boolean reachedRoof = false;
+        for (int i = 0; i < 12; i++) {
+            TrainingRun.Result res = run.step(TrainingRun.Action.KEEP);
+            org.junit.jupiter.api.Assertions.assertFalse(res.terminated(),
+                    "straight run up ramp should not crash at tick " + res.physicsTicks());
+            org.junit.jupiter.api.Assertions.assertNotEquals("LANE_BLOCK", res.observation().obstacleTypes().get(1),
+                    "ramp/container in lane 0 should never flip to phantom LANE_BLOCK at y=" + res.observation().y());
+            if (res.observation().y() >= Config.RAMP_HEIGHT - 0.1) {
+                reachedRoof = true;
+            }
+        }
+        assertTrue(reachedRoof, "player should reach container roof smoothly");
+    }
+
+    @Test
+    void liveObservationBlocksAdjacentRampContainerOnceRampMidpointPassed() {
+        TrainingRun run = TrainingRun.forEndless(Config.Difficulty.MEDIUM, 1L, 600);
+        var session = run.session();
+
+        // Ramp+container in lane +1 with ramp center already behind playerFront.
+        session.addWorldObject(new Obstacle(Config.LANE_WIDTH, 0.0, 0.5,
+                Config.RAMP_WIDTH, Config.RAMP_HEIGHT, Config.RAMP_DEPTH,
+                Color.GRAY, Obstacle.AvoidMethod.RAMP));
+        session.addWorldObject(new Obstacle(Config.LANE_WIDTH, 0.0, 6.0,
+                Config.LANE_BLOCK_WIDTH, Config.LANE_BLOCK_HEIGHT, Config.LANE_BLOCK_DEPTH,
+                Color.DARKBLUE, Obstacle.AvoidMethod.CONTAINER));
+
+        TrainingRun.Result next = run.step(TrainingRun.Action.KEEP);
+        assertEquals("LANE_BLOCK", next.observation().obstacleTypes().get(2));
+    }
 }

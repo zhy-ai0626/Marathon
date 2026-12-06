@@ -372,9 +372,7 @@ public final class TrainingRun {
             if (method == Obstacle.AvoidMethod.RAMP) {
                 continue;
             }
-            if (method == Obstacle.AvoidMethod.CONTAINER
-                    && ((player.floorY() > 0.0 && obs.getZ() - obs.getDepth() / 2.0 <= playerFront)
-                            || hasAccessibleRamp(obs, playerFront))) {
+            if (method == Obstacle.AvoidMethod.CONTAINER && isContainerPassable(obs, player, playerFront)) {
                 continue;
             }
             double halfDepth = obs.getDepth() / 2.0;
@@ -433,11 +431,24 @@ public final class TrainingRun {
         }
     }
 
-    private boolean hasAccessibleRamp(Obstacle container, double playerFront) {
+    private boolean isContainerPassable(Obstacle container, Player player, double playerFront) {
         double containerFront = container.getZ() - container.getDepth() / 2.0;
-        if (playerFront >= containerFront - 1.0) {
+        boolean aligned = Math.abs(player.getX() - container.getX()) <= container.getWidth() / 2.0;
+        // Already climbing the paired ramp or riding the container roof in this lane.
+        if (aligned && player.floorY() > 0.0
+                && containerFront - playerFront <= Config.RAMP_DEPTH + 0.5) {
+            return true;
+        }
+        Obstacle ramp = findPairedRamp(container);
+        if (ramp == null) {
             return false;
         }
+        // Aligned players can ride the ramp smoothly across [containerFront - 1.0, containerFront);
+        // adjacent-lane players must switch before passing the ramp midpoint.
+        return aligned ? playerFront < containerFront : playerFront < ramp.getZ();
+    }
+
+    private Obstacle findPairedRamp(Obstacle container) {
         for (GameObject obj : session.worldObjects()) {
             if (!obj.isActive() || !(obj instanceof Obstacle ramp)
                     || ramp.avoidMethod() != Obstacle.AvoidMethod.RAMP) {
@@ -446,10 +457,10 @@ public final class TrainingRun {
             if (Math.abs(ramp.getX() - container.getX()) <= 0.5
                     && ramp.getZ() < container.getZ()
                     && container.getZ() - ramp.getZ() <= Config.RAMP_Z_OFFSET + 1.5) {
-                return true;
+                return ramp;
             }
         }
-        return false;
+        return null;
     }
 
     private static boolean passed(EntitySpec obstacle, double playerRear) {
