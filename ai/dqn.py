@@ -218,8 +218,40 @@ def network_shape(course):
     return INPUT_SIZE, 64, ACTION_COUNT
 
 
-def make_network(course="LANE_BLOCKS"):
+class DuelingQNetwork(nn.Module):
+    def __init__(self, input_size, hidden_size, action_count):
+        super().__init__()
+        self.trunk = nn.Sequential(
+            nn.Linear(input_size, hidden_size),
+            nn.LayerNorm(hidden_size),
+            nn.ReLU(),
+            nn.Linear(hidden_size, hidden_size),
+            nn.ReLU(),
+        )
+        head_hidden = max(64, hidden_size // 2)
+        self.value_head = nn.Sequential(
+            nn.Linear(hidden_size, head_hidden),
+            nn.ReLU(),
+            nn.Linear(head_hidden, 1),
+        )
+        self.advantage_head = nn.Sequential(
+            nn.Linear(hidden_size, head_hidden),
+            nn.ReLU(),
+            nn.Linear(head_hidden, action_count),
+        )
+
+    def forward(self, x):
+        feat = self.trunk(x)
+        val = self.value_head(feat)
+        adv = self.advantage_head(feat)
+        return val + adv - adv.mean(dim=-1, keepdim=True)
+
+
+def make_network(course="LANE_BLOCKS", architecture=None):
     input_size, hidden_size, action_count = network_shape(course)
+    arch = architecture or ("dueling" if course == "ENDLESS_V3" else "mlp")
+    if arch == "dueling":
+        return DuelingQNetwork(input_size, hidden_size, action_count)
     return nn.Sequential(
         nn.Linear(input_size, hidden_size),
         nn.ReLU(),
@@ -255,18 +287,45 @@ def mask_valid_actions(values, states, *, mask_edge_actions=True, mask_airborne=
     return values.masked_fill(blocked, -torch.inf)
 
 
-def greedy_policy(network, mask_edge_actions=False, course="LANE_BLOCKS", *, pickups=False):
+def greedy_policy(network, mask_edge_actions=False, course="LANE_BLOCKS", *, pickups=False,
+                  obs_version=None, mask_airborne=False, ticks_per_action=6, device="cpu"):
     network.eval()
-    use_pickups = pickups or course == "ENDLESS_PICKUP"
+    resolved_obs = (
+        int(obs_version) if obs_version is not None
+        else (OBS_VERSION_V3 if course == "ENDLESS_V3"
+              else (OBS_VERSION_V2 if (pickups or course == "ENDLESS_PICKUP") else OBS_VERSION_V1))
+    )
+    use_pickups = pickups or resolved_obs >= OBS_VERSION_V2
+    prev_action = 0
+
+    def reset():
+        nonlocal prev_action
+        prev_action = 0
 
     @torch.inference_mode()
     def choose(observation):
-        state = torch.from_numpy(encode_observation(observation, course, pickups=use_pickups))
-        values = network(state)
-        if mask_edge_actions:
-            values = mask_edge_values(values, state)
-        return int(values.argmax().item())
+        nonlocal prev_action
+        if resolved_obs >= OBS_VERSION_V3:
+            vec = encode_observation_v3(observation, prev_action=prev_action)
+        else:
+            vec = encode_observation(observation, course, pickups=use_pickups)
+        state = torch.from_numpy(vec).to(device)
+        values = network(state.unsqueeze(0)).squeeze(0)
+        if mask_edge_actions or mask_airborne:
+            values = mask_valid_actions(
+                values, state,
+                mask_edge_actions=mask_edge_actions,
+                mask_airborne=mask_airborne,
+            )
+        action = int(values.argmax().item())
+        prev_action = action
+        return action
 
+    choose.reset = reset
+    choose.obs_version = resolved_obs
+    choose.extended_obs = resolved_obs >= OBS_VERSION_V3
+    choose.pickup_obs = use_pickups
+    choose.ticks_per_action = int(ticks_per_action)
     return choose
 
 
@@ -277,61 +336,119 @@ def load_policy(model_path):
     if checkpoint["format_version"] != CHECKPOINT_VERSION:
         raise ValueError("Unsupported DQN checkpoint format")
     course = checkpoint.get("course", "LANE_BLOCKS")
-    if course not in (*COURSE_SEEDS, "ENDLESS_PICKUP"):
+    if course not in (*COURSE_SEEDS, "ENDLESS_PICKUP", "ENDLESS_V3"):
         raise ValueError(f"Unsupported DQN course in checkpoint: {course}")
     expected_shape = network_shape(course)
     if tuple(checkpoint.get("network_shape", expected_shape)) != expected_shape:
         raise ValueError(f"Unsupported DQN architecture for {course}")
     obs_version = int(checkpoint.get("obs_version", OBS_VERSION_V1))
-    use_pickups = obs_version >= OBS_VERSION_V2 or course == "ENDLESS_PICKUP"
-    network = make_network(course)
+    use_pickups = obs_version >= OBS_VERSION_V2 or course in ("ENDLESS_PICKUP", "ENDLESS_V3")
+    architecture = checkpoint.get("architecture", "dueling" if course == "ENDLESS_V3" else "mlp")
+    network = make_network(course, architecture=architecture)
     network.load_state_dict(checkpoint["model_state"])
-    return greedy_policy(network, checkpoint.get("mask_edge_actions", False), course, pickups=use_pickups)
+    return greedy_policy(
+        network,
+        checkpoint.get("mask_edge_actions", False),
+        course,
+        pickups=use_pickups,
+        obs_version=obs_version,
+        mask_airborne=bool(checkpoint.get("mask_airborne", False)),
+        ticks_per_action=int(checkpoint.get("ticks_per_action", 6)),
+    )
 
 
 class ReplayBuffer:
-    def __init__(self, seed, input_size=INPUT_SIZE, capacity=REPLAY_SIZE):
+    def __init__(self, seed, input_size=INPUT_SIZE, capacity=REPLAY_SIZE, batch_size=BATCH_SIZE):
         self.capacity = capacity
+        self.batch_size = batch_size
         self.states = np.empty((capacity, input_size), dtype=np.float32)
         self.next_states = np.empty_like(self.states)
         self.actions = np.empty(capacity, dtype=np.int64)
         self.rewards = np.empty(capacity, dtype=np.float32)
         self.terminated = np.empty(capacity, dtype=np.bool_)
+        self.discounts = np.full(capacity, DISCOUNT, dtype=np.float32)
         self.count = 0
         self.rng = np.random.default_rng(seed)
 
-    def add(self, state, action, reward, next_state, terminated):
+    def add(self, state, action, reward, next_state, terminated, discount=DISCOUNT):
         index = self.count % self.capacity
         self.states[index] = state
         self.next_states[index] = next_state
         self.actions[index] = action
         self.rewards[index] = reward
         self.terminated[index] = terminated
+        self.discounts[index] = discount
         self.count += 1
 
     def sample(self):
-        rows = self.rng.integers(min(self.count, self.capacity), size=BATCH_SIZE)
+        rows = self.rng.integers(min(self.count, self.capacity), size=self.batch_size)
         return (
             torch.from_numpy(self.states[rows]),
             torch.from_numpy(self.actions[rows]),
             torch.from_numpy(self.rewards[rows]),
             torch.from_numpy(self.next_states[rows]),
             torch.from_numpy(self.terminated[rows]),
+            torch.from_numpy(self.discounts[rows]),
         )
 
 
-def optimize(online, target, optimizer, replay, mask_edge_actions=False):
-    states, actions, rewards, next_states, terminated = replay.sample()
+class NStepReplayBuffer(ReplayBuffer):
+    """Replay buffer accumulating n-step discounted returns per episode."""
+
+    def __init__(self, seed, input_size, capacity=300_000, batch_size=128, n_step=3, gamma=DISCOUNT):
+        super().__init__(seed, input_size, capacity, batch_size=batch_size)
+        self.n_step = int(n_step)
+        self.gamma = float(gamma)
+        self._window = deque()
+
+    def add_step(self, state, action, reward, next_state, terminated, episode_done):
+        self._window.append((state, action, float(reward), next_state, bool(terminated)))
+        if len(self._window) == self.n_step:
+            self._commit_front()
+        if episode_done:
+            while self._window:
+                self._commit_front()
+
+    def _commit_front(self):
+        total_reward = 0.0
+        power = 1.0
+        for _, _, r, _, _ in self._window:
+            total_reward += power * r
+            power *= self.gamma
+        s0, a0, _, _, _ = self._window[0]
+        _, _, _, s_last, term_last = self._window[-1]
+        super().add(s0, a0, total_reward, s_last, term_last, discount=power)
+        self._window.popleft()
+
+
+def optimize(online, target, optimizer, replay, mask_edge_actions=False, *, mask_airborne=False, device="cpu"):
+    batch = replay.sample()
+    if len(batch) == 5:
+        states, actions, rewards, next_states, terminated = batch
+        discounts = torch.full_like(rewards, DISCOUNT)
+    else:
+        states, actions, rewards, next_states, terminated, discounts = batch
+    if device != "cpu":
+        states = states.to(device)
+        actions = actions.to(device)
+        rewards = rewards.to(device)
+        next_states = next_states.to(device)
+        terminated = terminated.to(device)
+        discounts = discounts.to(device)
     chosen_values = online(states).gather(1, actions[:, None]).squeeze(1)
     with torch.no_grad():
         # Double DQN chooses with the current network and values with the target.
         next_online_values = online(next_states)
-        if mask_edge_actions:
-            next_online_values = mask_edge_values(next_online_values, next_states)
+        if mask_edge_actions or mask_airborne:
+            next_online_values = mask_valid_actions(
+                next_online_values, next_states,
+                mask_edge_actions=mask_edge_actions,
+                mask_airborne=mask_airborne,
+            )
         next_actions = next_online_values.argmax(dim=1, keepdim=True)
         next_values = target(next_states).gather(1, next_actions).squeeze(1)
         # Timeouts retain the last physical observation and still bootstrap.
-        expected = rewards + DISCOUNT * next_values * (~terminated)
+        expected = rewards + discounts * next_values * (~terminated)
     loss = nn.functional.smooth_l1_loss(chosen_values, expected)
     optimizer.zero_grad(set_to_none=True)
     loss.backward()

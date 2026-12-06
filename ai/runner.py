@@ -401,6 +401,8 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=
     if ticks_per_action is not None:
         reset_options["ticks_per_action"] = ticks_per_action
     result = runner.reset(seed, course, **reset_options)
+    if hasattr(policy, "reset"):
+        policy.reset()
     lane_changes = ignored_edge_actions = 0
     jump_actions = slide_actions = 0
     while not result["terminated"] and not result["truncated"]:

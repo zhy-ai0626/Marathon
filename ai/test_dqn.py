@@ -216,3 +216,64 @@ class DqnTest(unittest.TestCase):
         vec_desc = torch.from_numpy(dqn.encode_observation_v3(obs)).unsqueeze(0)
         masked_desc = dqn.mask_valid_actions(values, vec_desc, mask_edge_actions=True, mask_airborne=True)
         self.assertEqual(int(masked_desc.argmax(dim=1).item()), dqn.JUMP)
+
+    def test_dueling_network_nstep_buffer_and_v3_checkpoint_roundtrip(self):
+        net = dqn.make_network("ENDLESS_V3", architecture="dueling")
+        self.assertIsInstance(net, dqn.DuelingQNetwork)
+        x = torch.zeros((2, dqn.ENDLESS_V3_INPUT_SIZE))
+        out = net(x)
+        self.assertEqual(out.shape, (2, 5))
+
+        buf = dqn.NStepReplayBuffer(seed=42, input_size=4, capacity=64, batch_size=2, n_step=3, gamma=0.5)
+        s0 = dqn.np.zeros(4, dtype=dqn.np.float32)
+        s1 = dqn.np.ones(4, dtype=dqn.np.float32)
+        s2 = dqn.np.full(4, 2.0, dtype=dqn.np.float32)
+        s3 = dqn.np.full(4, 3.0, dtype=dqn.np.float32)
+        buf.add_step(s0, 1, 1.0, s1, False, False)
+        buf.add_step(s1, 2, 2.0, s2, False, False)
+        buf.add_step(s2, 3, 4.0, s3, True, True)
+        self.assertEqual(buf.count, 3)
+        # First committed transition: 1 + 0.5*2 + 0.25*4 = 3.0, next=s3, term=True, discount=0.125.
+        self.assertAlmostEqual(float(buf.rewards[0]), 3.0, places=5)
+        self.assertTrue(bool(buf.terminated[0]))
+        self.assertAlmostEqual(float(buf.discounts[0]), 0.125, places=5)
+
+        with tempfile.TemporaryDirectory() as directory:
+            ckpt = Path(directory) / "v3.pt"
+            torch.save({
+                "format_version": dqn.CHECKPOINT_VERSION,
+                "obs_version": dqn.OBS_VERSION_V3,
+                "course": "ENDLESS_V3",
+                "architecture": "dueling",
+                "network_shape": dqn.network_shape("ENDLESS_V3"),
+                "model_state": net.state_dict(),
+                "mask_edge_actions": True,
+                "mask_airborne": True,
+                "ticks_per_action": 3,
+            }, ckpt)
+            policy = dqn.load_policy(ckpt)
+            self.assertTrue(policy.extended_obs)
+            self.assertEqual(policy.ticks_per_action, 3)
+            action = policy({
+                "x": 0.0, "lane": 0, "speed": 20.0, "y": 0.0, "sliding": False,
+                "obstacleDistances": [60.0, 60.0, 60.0],
+                "obstacleTypes": ["NONE", "NONE", "NONE"],
+            })
+            self.assertIn(action, range(5))
+
+    def test_v3_reward_and_valid_exploration_actions(self):
+        import runner
+        import train_endless_v3 as tv3
+        obs_air = {
+            "lane": -1, "y": 2.0,
+            "extended": {"velocityY": 5.0, "floorY": 0.0},
+        }
+        self.assertEqual(tv3.valid_exploration_actions(obs_air), (runner.KEEP, dqn.RIGHT))
+
+        res_crash = {"reward": 0.5, "terminated": True, "revives": 0, "runCoinsEarned": 2, "pickups": {"MAGNET": 1}}
+        r, coins, pickups, revives = tv3.compute_v3_reward(res_crash, dqn.JUMP, 0, 1, 0, {}, 0)
+        # 0.5 - 5.0(crash) - 0.04(lane) - 0.03(jump) + 0.04(2 coins) + 0.35(magnet) = -4.18
+        self.assertAlmostEqual(r, -4.18, places=5)
+        self.assertEqual(coins, 2)
+        self.assertEqual(pickups["MAGNET"], 1)
+        self.assertEqual(revives, 0)

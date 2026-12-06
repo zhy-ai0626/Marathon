@@ -22,6 +22,7 @@ from runner import (
     java_command,
     mixed_rule_action,
     run_episode,
+    v3_rule_action,
 )
 
 
@@ -592,6 +593,7 @@ def summarize_episodes(rows: list[dict], policy_order: list[str]) -> list[dict]:
 def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int,
              difficulty: str, checkpoints: dict[str, Path], force: bool = False,
              include_rule: bool = True, include_greedy_rule: bool = False,
+             include_v3_rule: bool = False,
              pickup_obs: bool = True, auto_capsule_revive: bool = False) -> dict:
     if output.exists():
         if not force:
@@ -604,6 +606,12 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
         policies["rule"] = mixed_rule_action
     if include_greedy_rule:
         policies["rule_greedy"] = greedy_rule_action
+    if include_v3_rule:
+        def _v3_rule(obs):
+            return v3_rule_action(obs)
+        _v3_rule.extended_obs = True
+        _v3_rule.ticks_per_action = 3
+        policies["v3_rule"] = _v3_rule
     policies.update({name: load_policy(path) for name, path in checkpoints.items()})
     policy_order = list(policies.keys())
 
@@ -663,7 +671,10 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                     runner, seed, policy, course="ENDLESS",
                     duration_seconds=duration_seconds, five_actions=True,
                     difficulty=difficulty, pickup_obs=pickup_obs,
-                    auto_capsule_revive=auto_capsule_revive, decision_trace=trace,
+                    auto_capsule_revive=auto_capsule_revive,
+                    extended_obs=bool(getattr(policy, "extended_obs", False)),
+                    ticks_per_action=getattr(policy, "ticks_per_action", None),
+                    decision_trace=trace,
                 )
                 ticks = int(result["physicsTicks"])
                 distance = float(result["distanceMeters"])
@@ -875,6 +886,7 @@ def main():
     parser.add_argument("--skip-candidate-a", action="store_true")
     parser.add_argument("--skip-rule", action="store_true")
     parser.add_argument("--include-greedy-rule", action="store_true")
+    parser.add_argument("--include-v3-rule", action="store_true")
     parser.add_argument("--auto-capsule-revive", action="store_true")
     parser.add_argument("--no-pickup-obs", action="store_true")
     parser.add_argument("--extra-model", action="append", default=[], metavar="NAME=PATH")
@@ -901,6 +913,7 @@ def main():
         force=args.force,
         include_rule=not args.skip_rule,
         include_greedy_rule=args.include_greedy_rule,
+        include_v3_rule=args.include_v3_rule,
         pickup_obs=not args.no_pickup_obs,
         auto_capsule_revive=args.auto_capsule_revive,
     )
