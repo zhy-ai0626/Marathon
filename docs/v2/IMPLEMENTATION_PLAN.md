@@ -33,25 +33,25 @@
 | Hardcoded visuals | `RenderSystem.drawBackgroundLayer`, `UIUtils` |
 | No settings / tutorial / replay / themes / JSON saves | — |
 
-## Slice order
+## Slice order (V2.0.0 complete — see `PROGRESS.md` & `CHANGELOG.md`)
 
 | # | Slice | Prompt phase | Status |
 |---|---|---|---|
-| 0 | Toolchain: branch, JDK 21 release, 2.0.0, Maven Wrapper, docs skeleton | — | in progress |
-| 1 | Settings model → JSON repository → settings UI → tests | A4 | pending |
-| 2 | Input buffer + rebindable keys | A3 | pending |
-| 3 | 3-2-1-GO countdown, safe resume, death-skip, quick restart | A2 | pending |
-| 4 | First-run tutorial | A1 | pending |
-| 5 | DifficultyCurve + tuning split + RunDirector chapters + HUD phase | B1, B3 | pending |
-| 6 | Chunk metadata + reachability validator + stress profile | B2 | pending |
-| 7 | Flow combo system + branch gates / event segments | B4, B5 | pending |
-| 8 | ENDLESS / TARGET_RUN modes + ≥12 missions | B6 | pending |
-| 9 | Versioned JSON save migration | C | pending |
-| 10 | Deterministic seeded RNG + daily seed challenge | D2 | pending |
-| 11 | Replay recording + ghost playback | D1 | pending |
-| 12 | Theme system (CLASSIC_UKIYO_E / NEON_CITY / SUBWAY) | D3 | pending |
-| 13 | Architecture & perf: snapshot channel, sessionId, PlayingState split, metrics, logging | E | pending |
-| 14 | jpackage installer + docs + CHANGELOG + final verify | D4 | pending |
+| 0 | Toolchain: branch, JDK 21 release, 2.0.0, Maven Wrapper, docs skeleton | — | done |
+| 1 | Settings model → JSON repository → settings UI → tests | A4 | done |
+| 2 | Input buffer + rebindable keys | A3 | done |
+| 3 | 3-2-1-GO countdown, safe resume, death-skip, quick restart | A2 | done |
+| 4 | First-run tutorial | A1 | done |
+| 5 | DifficultyCurve + tuning split + RunDirector chapters + HUD phase | B1, B3 | done |
+| 6 | Chunk metadata + reachability validator + stress profile | B2 | done |
+| 7 | Flow combo system + branch gates / event segments | B4, B5 | done |
+| 8 | ENDLESS / TARGET_RUN modes + ≥12 missions | B6 | done |
+| 9 | Versioned JSON save migration | C | done |
+| 10 | Deterministic seeded RNG + daily seed challenge | D2 | done |
+| 11 | Replay recording + ghost playback | D1 | done |
+| 12 | Theme system (CLASSIC_UKIYO_E / NEON_CITY / SUBWAY) | D3 | done |
+| 13 | Architecture & perf: snapshot channel, sessionId, PlayingState split, metrics, logging | E | done |
+| 14 | jpackage installer + docs + CHANGELOG + final verify | D4 | done |
 
 Determinism (slice 10) is scheduled before replay (slice 11) because ghost playback
 requires seed-stable generation; both come after save migration so replay metadata can

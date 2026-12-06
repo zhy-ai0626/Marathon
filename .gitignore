@@ -5,6 +5,7 @@ target/
 .kotlin
 __pycache__/
 /ai/artifacts/
+.workbuddy-ai/
 
 ### IntelliJ IDEA ###
 .idea/modules.xml
