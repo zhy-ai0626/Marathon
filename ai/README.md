@@ -332,6 +332,43 @@ python3 ai/runner.py --view ai/artifacts/coin-tradeoff/replays/86091-coin_tradeo
 python3 ai/runner.py --view ai/artifacts/coin-tradeoff/replays/86057-coin_tradeoff.replay.json
 ```
 
+## 无尽长距突破：V3 观察、步长加密与 Dueling N-step DQfD（P1–P4）
+
+在 V2 基座（`coin_tradeoff` 均值 `445–492 m`）的逐帧失败诊断基础上，完成以下四步联合升级：
+
+1. **斜坡/集装箱 1 米幽灵墙修复**：修复 `TrainingRun.observeLiveWorld` 在斜坡顶端 `[containerFront - 1.0, containerFront)` 的误报死区。零重训下 `coin_tradeoff` 在 `86000..86099` 提升至 `496.43 m`，在 `90000..90099` 提升至 `549.06 m`。
+2. **`obs_version = 3` 扩展观察与 `ticksPerAction = 3` 决策步长**：
+   - 新增每道 Top-2 障碍、障碍尾端距离 `obstacleTailDistances`、角色垂直状态（`velocityY`、`slideRemaining`、`floorY`）、定尺度（15 m）+ TTC 双通道、以玩家为中心的 ego 相对特征及上一动作 `prev_action`（共 122 维）；并加入安全空中动作屏蔽。
+   - 决策步长从 `6` tick（10 Hz）加密至 `3` tick（20 Hz），配合 `v3_rule_action` 在 `90000..90099` 将规则上限由 `789.86 m`（6 tick）推高至 `1513.33 m`（3 tick）。
+3. **Dueling N-step DDQN + 校准 DQfD 预训练（`ai/train_endless_v3.py`）**：
+   - 修正 20 Hz 折扣视野至 `gamma = 0.995`、`n_step = 6`，先在训练集种子（`81000..81999`、`84000..84999`）采集 15 万步 `v3_rule` 演示做蒙特卡洛回报校准 + 非 `KEEP` 加权大间隔预训练（`step=0` 验证集 `85000..85049` 即达 `1346.66 m`），再执行 150 万步纯 RL 微调（撞车惩罚 `-6.0`、对称轻动作成本 `0.04/0.03/0.03`、`90%` 无尽多速课程）。
+   - 选中第 `1,200,000` 步模型 `ai/artifacts/endless-v3/model.pt`（验证均值 **`1848.50 m`**，`30s` 与 `800m` 均 `45/50`）。
+4. **11 地图 `ObstacleKit` 标志性障碍对齐与 `ChunkValidator` 加固**：
+   - `TrainingRun` 支持 `--use-theme-kits`（每 800 m 按确定性轮换 11 张地图套件，与 `ReplayPlayer` 字节级一致）以及 `SwingingObstacle`（`xAfter` 时间窗投影）、`RollingObstacle`（相对逼近速度 `BASE_SPEED + ROLL_SPEED`）、`VerticalGateObstacle`（`willBlockAfter` 相位检测）；`ChunkValidator.validateEndlessNetClearance` 与 `ChunkGenerationStressTest` 验证全程序化无尽块净空 >= 2.0 m。
+
+### 独立留出测试集验收（120 秒，开启自动胶囊复活）
+
+| 评估条件 | 策略 | 平均距离 (m) | 中位距离 (m) | 30s 存活 | 800m 到达 | 120s 完赛 | 金币/局 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `86000..86099` (MEDIUM) | `coin_tradeoff` (V2) | 496.43 | 424.96 | 21/100 | 15/100 | 0/100 | 42.02 |
+| `86000..86099` (MEDIUM) | **`endless_v3`** | **1862.92** | **1741.86** | **80/100** | **80/100** | **9/100** | **226.87** |
+| `90000..90099` (MEDIUM) | `v3_rule` (3-tick) | 1513.33 | 1507.03 | 74/100 | 71/100 | 4/100 | 248.68 |
+| `90000..90099` (MEDIUM) | **`endless_v3`** | **1836.08** | **1597.43** | **80/100** | **80/100** | **9/100** | **223.44** |
+| `91000..91099` (MEDIUM) | `v3_rule` (3-tick) | 1634.46 | 1637.21 | 83/100 | 79/100 | 1/100 | 276.03 |
+| `91000..91099` (MEDIUM) | **`endless_v3`** | **1776.91** | **1635.49** | **77/100** | **74/100** | **9/100** | **215.89** |
+| `91000..91049` (**HARD** 零样本) | `v3_rule` (3-tick) | 1158.17 | 1131.91 | 33/50 | 33/50 | 0/50 | 186.80 |
+| `91000..91049` (**HARD** 零样本) | **`endless_v3`** | **1840.87** | **1730.76** | **40/50** | **40/50** | **2/50** | **238.40** |
+| `91000..91099` (11 图轮换 `--use-theme-kits`) | **`endless_v3`** | **1841.00** | **1745.55** | **77/100** | **74/100** | **10/100** | **225.42** |
+
+```bash
+python3 ai/train_endless_v3.py --steps 1500000 --force
+python3 ai/evaluate_endless.py \
+  --output ai/artifacts/endless-v3-kits/zeroshot-91000 \
+  --seed-start 91000 --episodes 100 --duration-seconds 120 --difficulty MEDIUM \
+  --skip-current --skip-candidate-a --include-v3-rule --auto-capsule-revive --use-theme-kits \
+  --extra-model endless_v3=ai/artifacts/endless-v3/model.pt
+```
+
 ## 训练接口
 
 `dqn.py` 与基线共用 `runner.py` 的 `Runner.reset(seed)` 和 `Runner.step(action)`。每个 `Runner` 拥有自己的 Java 进程，同一进程顺序运行不同回合。

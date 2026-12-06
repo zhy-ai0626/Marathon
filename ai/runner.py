@@ -77,7 +77,8 @@ class Runner:
 
     def reset(self, seed, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False,
               start_speed_seconds=None, difficulty=None, pickup_obs=False, auto_capsule_revive=False,
-              extended_obs=False, ticks_per_action=None):
+              extended_obs=False, ticks_per_action=None,
+              use_theme_kits=False, theme=None, obstacle_kit=None):
         fields = {"seed": str(seed), "course": course}
         if duration_seconds is not None:
             fields["durationSeconds"] = duration_seconds
@@ -95,6 +96,12 @@ class Runner:
             fields["extendedObs"] = True
         if ticks_per_action is not None:
             fields["ticksPerAction"] = ticks_per_action
+        if use_theme_kits:
+            fields["useThemeKits"] = True
+        if theme is not None:
+            fields["theme"] = theme
+        if obstacle_kit is not None:
+            fields["obstacleKit"] = obstacle_kit
         return self._request("reset", **fields)
 
     def step(self, action):
@@ -384,7 +391,8 @@ def v3_rule_action(observation):
 
 def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=None,
                 five_actions=False, difficulty=None, pickup_obs=False, auto_capsule_revive=False,
-                extended_obs=False, ticks_per_action=None, decision_trace=None):
+                extended_obs=False, ticks_per_action=None,
+                use_theme_kits=False, theme=None, obstacle_kit=None, decision_trace=None):
     reset_options = {}
     if duration_seconds is not None:
         reset_options["duration_seconds"] = duration_seconds
@@ -400,6 +408,12 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=
         reset_options["extended_obs"] = True
     if ticks_per_action is not None:
         reset_options["ticks_per_action"] = ticks_per_action
+    if use_theme_kits:
+        reset_options["use_theme_kits"] = True
+    if theme is not None:
+        reset_options["theme"] = theme
+    if obstacle_kit is not None:
+        reset_options["obstacle_kit"] = obstacle_kit
     result = runner.reset(seed, course, **reset_options)
     if hasattr(policy, "reset"):
         policy.reset()

@@ -65,4 +65,20 @@ class ChunkGenerationStressTest {
             }
         }
     }
+
+    @Test
+    void endlessProceduralChunksPassReachabilityAndNetClearanceAcrossSeeds() {
+        int seeds = Integer.getInteger("ycom.stress.seeds", 2000);
+        Config.Difficulty[] difficulties = Config.Difficulty.values();
+        double[] budgets = {0.35, 0.75, 1.0, 1.4, 1.8};
+        for (int seed = 0; seed < seeds; seed++) {
+            Config.Difficulty d = difficulties[seed % difficulties.length];
+            double budget = budgets[seed % budgets.length];
+            Chunk c = EndlessChunkGenerator.generate(d, budget, 60.0, new Random(seed));
+            List<String> issues = ChunkValidator.validate(c);
+            assertTrue(issues.isEmpty(), "invalid endless chunk " + c.name + ": " + issues);
+            List<String> netIssues = ChunkValidator.validateEndlessNetClearance(c);
+            assertTrue(netIssues.isEmpty(), "tight net clearance in " + c.name + ": " + netIssues);
+        }
+    }
 }

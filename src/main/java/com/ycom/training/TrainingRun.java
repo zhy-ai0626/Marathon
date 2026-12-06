@@ -8,6 +8,9 @@ import com.ycom.entity.GameObject;
 import com.ycom.entity.MovingObstacle;
 import com.ycom.entity.Obstacle;
 import com.ycom.entity.Player;
+import com.ycom.entity.RollingObstacle;
+import com.ycom.entity.SwingingObstacle;
+import com.ycom.entity.VerticalGateObstacle;
 import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayRecorder;
 import com.ycom.settings.GameAction;
@@ -16,6 +19,7 @@ import com.ycom.system.ActionInput;
 import com.ycom.system.EntitySpec;
 import com.ycom.system.EntityType;
 import com.ycom.system.GameSession;
+import com.ycom.theme.ObstacleKit;
 import com.ycom.theme.TrackTheme;
 
 import java.util.ArrayList;
@@ -115,6 +119,10 @@ public final class TrainingRun {
     private final boolean autoCapsuleRevive;
     private final boolean extendedObs;
     private final int ticksPerAction;
+    private final boolean useThemeKits;
+    private final TrackTheme startTheme;
+    private final long endlessSeed;
+    private int currentZone;
     private final List<EntitySpec> obstacles;
     private final GameSession session;
     private final ReplayRecorder recorder;
@@ -145,6 +153,9 @@ public final class TrainingRun {
         this.autoCapsuleRevive = false;
         this.extendedObs = extendedObs;
         this.ticksPerAction = validateTicksPerAction(ticksPerAction);
+        this.useThemeKits = false;
+        this.startTheme = TrackTheme.CLASSIC_UKIYO_E;
+        this.endlessSeed = seed;
         obstacles = course.obstacles(seed, tickLimit);
         session = GameSession.forObstacleCourse(TrainingCourse.DIFFICULTY, seed, obstacles, false,
                 () -> died = true, startSpeedSeconds);
@@ -156,7 +167,8 @@ public final class TrainingRun {
 
     private TrainingRun(Config.Difficulty difficulty, long seed, int tickLimit, int startSpeedSeconds,
                         boolean pickupObs, boolean autoCapsuleRevive,
-                        boolean extendedObs, int ticksPerAction) {
+                        boolean extendedObs, int ticksPerAction,
+                        boolean useThemeKits, TrackTheme startTheme, ObstacleKit fixedKit) {
         Config.Difficulty diff = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
         this.tickLimit = tickLimit;
         this.fiveActions = true;
@@ -164,11 +176,19 @@ public final class TrainingRun {
         this.autoCapsuleRevive = autoCapsuleRevive;
         this.extendedObs = extendedObs;
         this.ticksPerAction = validateTicksPerAction(ticksPerAction);
+        this.useThemeKits = useThemeKits;
+        this.startTheme = startTheme == null ? TrackTheme.CLASSIC_UKIYO_E : startTheme;
+        this.endlessSeed = seed;
         this.obstacles = null;
         this.session = GameSession.forEndlessTraining(diff, seed, false, this::onPlayerDied, startSpeedSeconds);
+        if (fixedKit != null) {
+            this.session.setObstacleKit(fixedKit);
+        } else if (useThemeKits) {
+            this.session.setObstacleKit(this.startTheme.definition().obstacleKit());
+        }
         this.recorder = startSpeedSeconds == 0
                 ? new ReplayRecorder(seed, GameMode.ENDLESS.name(), diff.name(),
-                        TrackTheme.CLASSIC_UKIYO_E.name(), PlayerSkin.CLASSIC.id(),
+                        this.startTheme.name(), PlayerSkin.CLASSIC.id(),
                         null, GameMode.ENDLESS_RULES_VERSION, false, 0, 0)
                 : null;
     }
@@ -208,11 +228,20 @@ public final class TrainingRun {
     public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit,
                                          int startSpeedSeconds, boolean pickupObs, boolean autoCapsuleRevive,
                                          boolean extendedObs, int ticksPerAction) {
+        return forEndless(difficulty, seed, tickLimit, startSpeedSeconds, pickupObs, autoCapsuleRevive,
+                extendedObs, ticksPerAction, false, null, null);
+    }
+
+    /** Creates a headless Endless v2 episode with optional 11-map {@link ObstacleKit} biome rotation. */
+    public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit,
+                                         int startSpeedSeconds, boolean pickupObs, boolean autoCapsuleRevive,
+                                         boolean extendedObs, int ticksPerAction,
+                                         boolean useThemeKits, TrackTheme startTheme, ObstacleKit fixedKit) {
         if (tickLimit <= 0 || tickLimit > Replay.MAX_DURATION_TICKS) {
             throw new IllegalArgumentException("Invalid endless episode tick limit: " + tickLimit);
         }
         return new TrainingRun(difficulty, seed, tickLimit, startSpeedSeconds, pickupObs, autoCapsuleRevive,
-                extendedObs, ticksPerAction);
+                extendedObs, ticksPerAction, useThemeKits, startTheme, fixedKit);
     }
 
     public int score() {
@@ -283,6 +312,14 @@ public final class TrainingRun {
                 recorder.sample(input, session.ticks());
             }
             session.update(Config.FIXED_TIMESTEP_SECONDS, input);
+            if (useThemeKits && obstacles == null) {
+                int zoneNow = Math.max(0, (int) (session.player().getZ() / Config.ENDLESS_ZONE_DISTANCE_METERS));
+                if (zoneNow != currentZone) {
+                    currentZone = zoneNow;
+                    session.setObstacleKit(TrackTheme.endlessZoneTheme(startTheme, endlessSeed, currentZone)
+                            .definition().obstacleKit());
+                }
+            }
         }
         double reward = (session.player().getZ() - startZ) / 10.0;
         if (died || revivedThisStep) {
@@ -471,33 +508,71 @@ public final class TrainingRun {
                 case RAMP -> "NONE";
             };
             if (obs instanceof MovingObstacle moving) {
-                double enterWorldT = Math.max(0.0, (moving.getZ() - halfDepth - playerFront) / Config.BASE_SPEED);
-                double exitWorldT = Math.max(enterWorldT, (moving.getZ() + halfDepth - playerRear) / Config.BASE_SPEED);
-                double minX = Double.POSITIVE_INFINITY;
-                double maxX = Double.NEGATIVE_INFINITY;
+                recordSweepingObstacle(moving, playerFront, playerRear, distance, tailDistance, mappedType,
+                        moving::predictXAfterWorldTime, distances, types, tailDistances, secondDistances, secondTypes);
+                continue;
+            }
+            if (obs instanceof SwingingObstacle swinging) {
+                recordSweepingObstacle(swinging, playerFront, playerRear, distance, tailDistance, mappedType,
+                        swinging::xAfter, distances, types, tailDistances, secondDistances, secondTypes);
+                continue;
+            }
+            if (obs instanceof VerticalGateObstacle gate) {
+                double enterWorldT = Math.max(0.0, (gate.getZ() - halfDepth - playerFront) / Config.BASE_SPEED);
+                double exitWorldT = Math.max(enterWorldT, (gate.getZ() + halfDepth - playerRear) / Config.BASE_SPEED);
+                boolean blocksWindow = false;
                 int samples = 5;
                 for (int s = 0; s <= samples; s++) {
                     double dt = enterWorldT + (exitWorldT - enterWorldT) * s / samples;
-                    double px = moving.predictXAfterWorldTime(dt);
-                    minX = Math.min(minX, px);
-                    maxX = Math.max(maxX, px);
-                }
-                double hitHalfWidth = (moving.getWidth() + Config.PLAYER_WIDTH) / 2.0 + 0.15;
-                for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
-                    double laneX = lane * Config.LANE_WIDTH;
-                    if (laneX >= minX - hitHalfWidth && laneX <= maxX + hitHalfWidth) {
-                        recordLaneObstacle(lane - Config.MIN_LANE, distance, tailDistance, mappedType,
-                                distances, types, tailDistances, secondDistances, secondTypes);
+                    if (gate.willBlockAfter(dt)) {
+                        blocksWindow = true;
+                        break;
                     }
                 }
-                continue;
+                if (!blocksWindow) {
+                    continue;
+                }
+            }
+            double obsDistance = distance;
+            double obsTailDistance = tailDistance;
+            if (obs instanceof RollingObstacle) {
+                double scale = Config.BASE_SPEED / (Config.BASE_SPEED + RollingObstacle.ROLL_SPEED);
+                obsDistance = distance * scale;
+                obsTailDistance = tailDistance * scale;
             }
             double laneTolerance = Math.max(Config.LANE_WIDTH / 2.0, (obs.getWidth() + Config.PLAYER_WIDTH) / 2.0);
             for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
                 if (Math.abs(obs.getX() - lane * Config.LANE_WIDTH) <= laneTolerance) {
-                    recordLaneObstacle(lane - Config.MIN_LANE, distance, tailDistance, mappedType,
+                    recordLaneObstacle(lane - Config.MIN_LANE, obsDistance, obsTailDistance, mappedType,
                             distances, types, tailDistances, secondDistances, secondTypes);
                 }
+            }
+        }
+    }
+
+    private void recordSweepingObstacle(Obstacle obs, double playerFront, double playerRear,
+                                        double distance, double tailDistance, String mappedType,
+                                        java.util.function.DoubleUnaryOperator xPredictor,
+                                        List<Double> distances, List<String> types,
+                                        List<Double> tailDistances, List<Double> secondDistances, List<String> secondTypes) {
+        double halfDepth = obs.getDepth() / 2.0;
+        double enterWorldT = Math.max(0.0, (obs.getZ() - halfDepth - playerFront) / Config.BASE_SPEED);
+        double exitWorldT = Math.max(enterWorldT, (obs.getZ() + halfDepth - playerRear) / Config.BASE_SPEED);
+        double minX = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        int samples = 5;
+        for (int s = 0; s <= samples; s++) {
+            double dt = enterWorldT + (exitWorldT - enterWorldT) * s / samples;
+            double px = xPredictor.applyAsDouble(dt);
+            minX = Math.min(minX, px);
+            maxX = Math.max(maxX, px);
+        }
+        double hitHalfWidth = (obs.getWidth() + Config.PLAYER_WIDTH) / 2.0 + 0.15;
+        for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
+            double laneX = lane * Config.LANE_WIDTH;
+            if (laneX >= minX - hitHalfWidth && laneX <= maxX + hitHalfWidth) {
+                recordLaneObstacle(lane - Config.MIN_LANE, distance, tailDistance, mappedType,
+                        distances, types, tailDistances, secondDistances, secondTypes);
             }
         }
     }

@@ -75,6 +75,62 @@ public final class ChunkValidator {
         return bad;
     }
 
+    /**
+     * Checks physical net clearance between consecutive {@code LANE_BLOCK} rows after
+     * subtracting {@code Config.LANE_BLOCK_DEPTH}, ensuring forced lane switches have at
+     * least {@link #MIN_Z_PER_LANE_STEP} metres of clear running room.
+     */
+    public static List<String> validateEndlessNetClearance(Chunk chunk) {
+        List<String> issues = new ArrayList<>();
+        List<EntitySpec> blocks = new ArrayList<>();
+        for (EntitySpec spec : chunk.entities) {
+            if (spec.type == EntityType.LANE_BLOCK && spec.lane >= -1 && spec.lane <= 1) {
+                blocks.add(spec);
+            }
+        }
+        if (blocks.size() < 2) {
+            return issues;
+        }
+        blocks.sort((a, b) -> Double.compare(a.relZ, b.relZ));
+        List<Double> clusterZ = new ArrayList<>();
+        List<boolean[]> clusterBlocked = new ArrayList<>();
+        double start = blocks.get(0).relZ;
+        boolean[] blocked = new boolean[3];
+        for (EntitySpec b : blocks) {
+            if (b.relZ - start > CLUSTER_TOLERANCE) {
+                clusterZ.add(start);
+                clusterBlocked.add(blocked);
+                start = b.relZ;
+                blocked = new boolean[3];
+            }
+            blocked[b.lane + 1] = true;
+        }
+        clusterZ.add(start);
+        clusterBlocked.add(blocked);
+
+        double halfBlock = com.ycom.core.Config.LANE_BLOCK_DEPTH / 2.0;
+        for (int i = 1; i < clusterZ.size(); i++) {
+            boolean[] prev = clusterBlocked.get(i - 1);
+            boolean[] cur = clusterBlocked.get(i);
+            boolean hasSharedOpenLane = false;
+            for (int l = 0; l < 3; l++) {
+                if (!prev[l] && !cur[l]) {
+                    hasSharedOpenLane = true;
+                    break;
+                }
+            }
+            if (!hasSharedOpenLane) {
+                double netGap = (clusterZ.get(i) - halfBlock) - (clusterZ.get(i - 1) + halfBlock);
+                if (netGap < MIN_Z_PER_LANE_STEP) {
+                    issues.add("insufficient net clearance (" + String.format("%.2f", netGap)
+                            + "m) between LANE_BLOCK rows at z=" + clusterZ.get(i - 1)
+                            + " and z=" + clusterZ.get(i));
+                }
+            }
+        }
+        return issues;
+    }
+
     private static List<String> checkReachability(Chunk chunk) {
         List<String> issues = new ArrayList<>();
         List<EntitySpec> hazards = new ArrayList<>();

@@ -3,6 +3,8 @@ package com.ycom.training;
 import com.ycom.core.Config;
 import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayCodec;
+import com.ycom.theme.ObstacleKit;
+import com.ycom.theme.TrackTheme;
 import com.ycom.util.Json;
 
 import java.io.BufferedReader;
@@ -78,8 +80,19 @@ public final class TrainingServer {
             if (!(autoCapsuleRevive instanceof Boolean enableAutoCapsuleRevive)) {
                 throw new IllegalArgumentException("autoCapsuleRevive must be a boolean.");
             }
+            Object useThemeKits = request.getOrDefault("useThemeKits", false);
+            if (!(useThemeKits instanceof Boolean enableThemeKits)) {
+                throw new IllegalArgumentException("useThemeKits must be a boolean.");
+            }
+            TrackTheme startTheme = request.containsKey("theme")
+                    ? TrackTheme.valueOf(Json.getString(request, "theme", TrackTheme.CLASSIC_UKIYO_E.name()))
+                    : TrackTheme.CLASSIC_UKIYO_E;
+            ObstacleKit fixedKit = request.containsKey("obstacleKit")
+                    ? ObstacleKit.valueOf(Json.getString(request, "obstacleKit", ObstacleKit.JAPANESE.name()))
+                    : null;
             run = TrainingRun.forEndless(difficulty, Long.parseLong(seed), tickLimit, startSpeedSeconds,
-                    enablePickupObs, enableAutoCapsuleRevive, enableExtendedObs, ticksPerAction);
+                    enablePickupObs, enableAutoCapsuleRevive, enableExtendedObs, ticksPerAction,
+                    enableThemeKits, startTheme, fixedKit);
             return encode(run.initialState(), run);
         }
         TrainingCourse course = TrainingCourse.valueOf(courseName);

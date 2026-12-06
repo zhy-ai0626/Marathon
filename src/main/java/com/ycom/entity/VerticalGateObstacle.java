@@ -70,4 +70,10 @@ public class VerticalGateObstacle extends Obstacle {
     public boolean isBlocking() {
         return Math.abs(getY()) < 0.2;
     }
+
+    /** True if the gate encroaches on the lane after {@code worldSeconds} more world time. */
+    public boolean willBlockAfter(double worldSeconds) {
+        double phase = ((time + Math.max(0.0, worldSeconds)) % period) / period;
+        return blockingAmount(phase) > 0.15;
+    }
 }

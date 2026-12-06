@@ -594,7 +594,8 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
              difficulty: str, checkpoints: dict[str, Path], force: bool = False,
              include_rule: bool = True, include_greedy_rule: bool = False,
              include_v3_rule: bool = False,
-             pickup_obs: bool = True, auto_capsule_revive: bool = False) -> dict:
+             pickup_obs: bool = True, auto_capsule_revive: bool = False,
+             use_theme_kits: bool = False, obstacle_kit: str | None = None) -> dict:
     if output.exists():
         if not force:
             raise FileExistsError(f"Output directory already exists: {output}")
@@ -625,6 +626,8 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
         "episodes": episodes,
         "pickup_obs": pickup_obs,
         "auto_capsule_revive": auto_capsule_revive,
+        "use_theme_kits": use_theme_kits,
+        "obstacle_kit": obstacle_kit,
         "policies": policy_order,
         "checkpoints": records,
     }
@@ -674,6 +677,8 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
                     auto_capsule_revive=auto_capsule_revive,
                     extended_obs=bool(getattr(policy, "extended_obs", False)),
                     ticks_per_action=getattr(policy, "ticks_per_action", None),
+                    use_theme_kits=use_theme_kits,
+                    obstacle_kit=obstacle_kit,
                     decision_trace=trace,
                 )
                 ticks = int(result["physicsTicks"])
@@ -888,6 +893,8 @@ def main():
     parser.add_argument("--include-greedy-rule", action="store_true")
     parser.add_argument("--include-v3-rule", action="store_true")
     parser.add_argument("--auto-capsule-revive", action="store_true")
+    parser.add_argument("--use-theme-kits", action="store_true")
+    parser.add_argument("--obstacle-kit", default=None)
     parser.add_argument("--no-pickup-obs", action="store_true")
     parser.add_argument("--extra-model", action="append", default=[], metavar="NAME=PATH")
     parser.add_argument("--force", action="store_true")
@@ -916,6 +923,8 @@ def main():
         include_v3_rule=args.include_v3_rule,
         pickup_obs=not args.no_pickup_obs,
         auto_capsule_revive=args.auto_capsule_revive,
+        use_theme_kits=args.use_theme_kits,
+        obstacle_kit=args.obstacle_kit,
     )
 
 
