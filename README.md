@@ -38,7 +38,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes and [docs/v2/ARCHITECTURE.md]
 | Progression | Accounts; coins, capsules, high scores and skins persist; shop sells capsules, 5 skins and head starts |
 | Revive | Spend a capsule or coins (escalating cost) to continue with brief invincibility |
 | Leaderboard | Dual-tab top 10 across local accounts (**Endless** score / distance / survival time and **Target Run**), visible before login |
-| Themes | Classic Ukiyo-e, Neon City, Subway tunnel, Sunset Shrine, and Cyber Highway — visual only, rotating every 800 m in Endless Mode |
+| Themes | Eleven visual maps: Classic Ukiyo-e, Neon City, Subway tunnel, Sunset Shrine, Cyber Highway, Dunes Night, Bamboo Dawn, Glacier Aurora, Lava Cavern, Chang'an Lantern Fair and Route 66 — each with its own obstacle language (four add signature moving hazards), switchable from a swatch strip on the main menu, rotating every 800 m in Endless Mode |
 | Settings | Replayable tutorial, volume, fullscreen, UI scale, key rebinding, color-blind assist, developer debug overlay |
 
 <details>

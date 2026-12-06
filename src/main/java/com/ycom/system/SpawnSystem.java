@@ -64,6 +64,15 @@ public class SpawnSystem {
 
     private final EntityFactory entityFactory = new EntityFactory();
 
+    /** Switches the obstacle language for chunks spawned from now on. */
+    public void setObstacleKit(com.ycom.theme.ObstacleKit kit) {
+        entityFactory.setKit(kit);
+    }
+
+    public com.ycom.theme.ObstacleKit obstacleKit() {
+        return entityFactory.kit();
+    }
+
     private void spawnFixedObstacles(double limitZ) {
         while (nextObstacle < fixedObstacles.size() && fixedObstacles.get(nextObstacle).relZ < limitZ) {
             entityFactory.createAndAddToWorld(fixedObstacles.get(nextObstacle++), 0.0, 0, false, world);

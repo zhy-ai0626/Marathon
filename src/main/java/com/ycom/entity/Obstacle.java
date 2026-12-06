@@ -13,11 +13,31 @@ public class Obstacle extends GameObject {
         RAMP
     }
 
+    /**
+     * Presentation/mechanic flavour of a lane block. Every signature variant
+     * still uses {@link AvoidMethod#CHANGE_LANE}, so AI observations, replay
+     * stats and the conservative lane model keep working unchanged.
+     */
+    public enum Variant {
+        NONE,
+        SWINGING,
+        ROLLING,
+        RISING,
+        FALLING
+    }
+
     private final AvoidMethod avoidMethod;
+    private final Variant variant;
 
     public Obstacle(double x, double y, double z, double width, double height, double depth, Color color, AvoidMethod avoidMethod) {
+        this(x, y, z, width, height, depth, color, avoidMethod, Variant.NONE);
+    }
+
+    public Obstacle(double x, double y, double z, double width, double height, double depth,
+                    Color color, AvoidMethod avoidMethod, Variant variant) {
         super(ObjectKind.OBSTACLE, x, y, z, width, height, depth, color);
         this.avoidMethod = avoidMethod;
+        this.variant = variant == null ? Variant.NONE : variant;
     }
 
     @Override
@@ -44,5 +64,9 @@ public class Obstacle extends GameObject {
 
     public AvoidMethod avoidMethod() {
         return avoidMethod;
+    }
+
+    public Variant variant() {
+        return variant;
     }
 }

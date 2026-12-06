@@ -149,6 +149,7 @@ public class PlayingState implements GameState {
                 dailyChallenge == null ? null : dailyChallenge.date().toString(),
                 runRulesVersion,
                 headStart, profile.coins(), profile.capsules());
+        session.setObstacleKit(currentTheme.definition().obstacleKit());
         currentSeed = session.seed();
         sessionId = SESSION_IDS.incrementAndGet();
         com.ycom.util.GameLog.info(
@@ -409,6 +410,7 @@ public class PlayingState implements GameState {
                     if (nextTheme != currentTheme) {
                         currentTheme = nextTheme;
                         renderSystem.transitionToTheme(nextTheme, zoneIdx + 1);
+                        session.setObstacleKit(nextTheme.definition().obstacleKit());
                         AudioManager.setThemeBgm(nextTheme.definition().bgmFile());
                     }
                 }

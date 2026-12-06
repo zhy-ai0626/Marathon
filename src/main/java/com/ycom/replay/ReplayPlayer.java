@@ -62,16 +62,19 @@ public final class ReplayPlayer {
         try {
             TrainingCourse trainingCourse = TrainingCourse.fromReplayMode(h.mode());
             GameSession sim;
+            com.ycom.theme.TrackTheme startTheme = com.ycom.theme.TrackTheme.fromId(h.theme());
+            GameMode mode = parseMode(h.mode());
             if (trainingCourse == null) {
-                GameMode mode = parseMode(h.mode());
                 boolean endlessV2 = mode == GameMode.ENDLESS && GameMode.usesEndlessV2Rules(h.rulesVersion());
                 sim = GameSession.forReplay(parseDifficulty(h.difficulty()), mode, h.seed(),
                         h.startingCoins(), h.startingCapsules(), h.headStart(), endlessV2, () -> died.set(true));
+                sim.setObstacleKit(startTheme.definition().obstacleKit());
             } else {
                 sim = trainingCourse.newSession(h.seed(), Math.max(trainingCourse.tickLimit(), limit),
                         false, () -> died.set(true));
             }
             int t = 0;
+            int zone = 0;
             for (; t < limit; t++) {
                 Replay.Action revive = revives.get(t);
                 if (revive != null && died.get()) {
@@ -88,6 +91,15 @@ public final class ReplayPlayer {
                 input.tick(t);
                 sim.update(fixedDt, input);
                 Player p = sim.player();
+                if (trainingCourse == null && mode == GameMode.ENDLESS) {
+                    int zoneNow = Math.max(0, (int) (p.getZ() / Config.ENDLESS_ZONE_DISTANCE_METERS));
+                    if (zoneNow != zone) {
+                        zone = zoneNow;
+                        sim.setObstacleKit(com.ycom.theme.TrackTheme
+                                .endlessZoneTheme(startTheme, h.seed(), zone)
+                                .definition().obstacleKit());
+                    }
+                }
                 samples.add(new GhostTrace.Sample(p.getX(), p.getY(), p.getZ(), p.getHeight(),
                         p.state(), (t + 1) * fixedDt));
             }

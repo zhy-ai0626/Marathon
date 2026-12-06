@@ -181,6 +181,15 @@ public class GameSession {
     }
 
     /** Advances the whole simulation by one fixed physics step. */
+    /** Applies the active map's obstacle language to newly spawned chunks. */
+    public void setObstacleKit(com.ycom.theme.ObstacleKit kit) {
+        spawnSystem.setObstacleKit(kit);
+    }
+
+    public com.ycom.theme.ObstacleKit obstacleKit() {
+        return spawnSystem.obstacleKit();
+    }
+
     public void update(double dt, ActionInput input) {
         if (pendingHeadStart) {
             // Applied on the first tick (not in the constructor) so the

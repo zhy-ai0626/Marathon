@@ -20,7 +20,8 @@ public record RenderSnapshot(
         Player.PlayerState playerState,
         boolean boosted,
         boolean reviveInvincible,
-        Obstacle.AvoidMethod avoidMethod
+        Obstacle.AvoidMethod avoidMethod,
+        Obstacle.Variant variant
 ) {
     public static RenderSnapshot from(GameObject obj) {
         double animationTime = obj instanceof AnimatedObject animated ? animated.animationTime() : 0.0;
@@ -28,6 +29,7 @@ public record RenderSnapshot(
         boolean boosted = obj instanceof Player player && player.isBoosted();
         boolean reviveInvincible = obj instanceof Player player && player.isReviveInvincible();
         Obstacle.AvoidMethod avoidMethod = obj instanceof Obstacle obstacle ? obstacle.avoidMethod() : null;
+        Obstacle.Variant variant = obj instanceof Obstacle obstacle ? obstacle.variant() : null;
 
         return new RenderSnapshot(
                 obj.id,
@@ -43,7 +45,8 @@ public record RenderSnapshot(
                 playerState,
                 boosted,
                 reviveInvincible,
-                avoidMethod
+                avoidMethod,
+                variant
         );
     }
 
@@ -66,7 +69,8 @@ public record RenderSnapshot(
                 playerState,
                 boosted,
                 reviveInvincible,
-                avoidMethod
+                avoidMethod,
+                variant
         );
     }
 

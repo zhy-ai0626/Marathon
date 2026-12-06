@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased — 主题关卡与专属障碍
+
+- **Maps 5 → 11**: added `DUNES_NIGHT` (沙海星夜), `BAMBOO_DAWN` (竹林晨雾),
+  `GLACIER_PASS` (冰川极光), `LAVA_CAVERN` (熔岩洞窟), `CHANGAN_FESTIVAL`
+  (长安灯会) and `ROUTE_66` (66 号公路), each with its own silhouette family
+  (`DUNES` / `FOREST` / `GLACIER` / `CAVERN` / `WALL`), palette and track
+  dressing. Endless mode now rotates through all eleven maps, one per 800 m
+  zone.
+- **`ObstacleKit`**: every map now has its own obstacle language, and four of
+  them add a signature moving hazard — swinging lantern strings (长安灯会),
+  rolling oil drums (66 号公路), rising obelisks (沙海星夜) and falling
+  icicles (冰川极光). Signature hazards keep `AvoidMethod.CHANGE_LANE`, are
+  strictly no harder than the static block they replace, and are chosen by a
+  pure `(z, lane)` hash so replays and ghosts rebuild the same course.
+  `EntityFactory` defaults to `JAPANESE`, so AI training harnesses are
+  unaffected.
+- **New obstacle art** for all themed kits (stone lantern, construction
+  barricade, sandstone outcrop, ice shard, basalt block with glowing fissure),
+  drawn procedurally with no new bitmap assets.
+- **`ThemeDefinition` extended** with `EdgeDressing`, `SkyLayer`, `Weather`,
+  `sceneryKeys` and `obstacleKit`, plus a fluent builder. The `RenderSystem`
+  no longer special-cases individual theme constants (`CYBER_HIGHWAY` pylons
+  and `SUNSET_SHRINE` scenery keys are now data).
+- **New presentation layers**: baked star field with crescent moon, aurora
+  ribbons, falling snow and rising embers; projected stalagmites for the
+  cavern; a crenellated Chinese city wall with gate towers; dunes, bamboo
+  groves and ice ridges as parallax silhouettes.
+- **Main-menu map swatches**: eleven palette squares let players pick any map
+  in one click; Daily Challenge keeps the day's map locked and dims the
+  strip. The existing cycle button still works.
+- **Horizon haze** is now a soft gradient instead of a hard-edged band.
+- Docs: new `docs/MAPS.md` (catalog, obstacle kits, data model, integration,
+  switching rules, asset licensing research, how to add a map).
+- Tests: 244 → 254 (`TrackThemeTest` 14, new `ObstacleKitTest` 8).
+
 ## 2.0.0 — 2026-07-10
 
 Major upgrade of YCOM ("You Can't Outrun Me!") from 1.0. All features below

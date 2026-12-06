@@ -101,11 +101,29 @@ All data lives in `~/.marathon_runner/` (tests override via the
 
 ## Rendering pipeline
 
-`RenderSystem` draws a letterboxed 1920×1080 logical canvas: cached sky →
-parallax midground → themed track → tunnel ribs (SUBWAY) → scenery → fog
-band → objects (Strategy pattern via `RendererRegistry`/`ObjectRenderer`)
-→ ghost → particles → HUD. Themes (`TrackTheme`) are presentation-only:
-they never affect collision, spawning or fairness.
+`RenderSystem` draws a letterboxed 1920×1080 logical canvas: cached sky
+(sky gradient or background plate + baked star field / aurora) → parallax
+midground silhouette (peaks, skyline, tunnel, dunes, bamboo, glacier,
+cavern or city wall) → themed track → edge dressing (tunnel ribs, highway
+pylons or cavern stalagmites) → scenery → soft horizon haze → objects
+(Strategy pattern via `RendererRegistry`/`ObjectRenderer`) → ghost →
+particles → weather overlay (snow / embers) → HUD. Themes (`TrackTheme`,
+eleven maps) are presentation-only: they never affect collision, spawning or
+fairness.
+
+Each map also declares an `ObstacleKit`, which selects the procedural look of
+its lane blocks and — for four kits — a signature moving hazard (swinging
+lantern string, rolling oil drum, rising obelisk, falling icicle). Signature
+hazards keep `AvoidMethod.CHANGE_LANE` and are no harder than the static
+block they replace, so collision, AI observations, `ChunkValidator` and
+replay stats are unchanged. The upgrade choice is a pure hash of `(z, lane)`
+(`EntityFactory.signatureSlot`), so replays and ghosts rebuild identical
+courses; the kit is re-applied on every endless zone change in both
+`PlayingState` and `ReplayPlayer`. `EntityFactory` defaults to `JAPANESE`,
+leaving the AI training harness untouched.
+
+See [`docs/MAPS.md`](../MAPS.md) for the map catalog, obstacle kits, data
+model, switching rules and the steps to add a map.
 
 ## Packaging
 

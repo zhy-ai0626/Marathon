@@ -1,73 +1,173 @@
 package com.ycom.theme;
 
 import javafx.scene.paint.Color;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
 /**
- * The playable track themes. Every theme is unlocked from the start; the
- * selection is stored in {@code GameSettings.selectedTheme} by enum name.
- * Daily Challenge ignores the selection and derives the day's theme from
- * the daily seed so all players race the same look.
+ * The playable track themes ("maps"). Every map is unlocked from the start;
+ * the selection is stored in {@code GameSettings.selectedTheme} by enum name.
+ * Daily Challenge ignores the selection and derives the day's map from the
+ * daily seed so all players race the same look. Endless mode rotates through
+ * every map in a seed-shuffled order, one map per {@code zone}.
+ *
+ * <p>Maps are presentation-only: they never change chunk generation,
+ * collisions, spawning or scoring. Adding a map therefore cannot affect
+ * replays, fairness or the AI training harness.</p>
  */
 public enum TrackTheme {
 
-    CLASSIC_UKIYO_E("经典浮世绘", new ThemeDefinition(
-            "background",
-            Color.web("#01f7f2"), Color.web("#01f7f2"),
-            Color.web("#ffffff"), Color.rgb(220, 220, 220),
-            Color.web("#F3E5AB"),
-            null, 0.0,
-            true, Color.web("#E8D48F"), Color.web("#000000"),
-            true, false, false,
-            null, Color.web("#FFD700"),
-            null, ThemeDefinition.Silhouette.PEAKS)),
+    CLASSIC_UKIYO_E("经典浮世绘", ThemeDefinition.builder()
+            .background("background")
+            .sky(Color.web("#01f7f2"), Color.web("#01f7f2"))
+            .peaks(Color.web("#ffffff"), Color.rgb(220, 220, 220))
+            .ground(Color.web("#F3E5AB"))
+            .roadTexture(true)
+            .track(Color.web("#E8D48F"), Color.web("#000000"))
+            .scenery(Scenery.UKIYO)
+            .accent(Color.web("#FFD700"))
+            .obstacleKit(ObstacleKit.JAPANESE)
+            .silhouette(ThemeDefinition.Silhouette.PEAKS)
+            .build()),
 
-    NEON_CITY("霓虹都市", new ThemeDefinition(
-            "bg_neon_city",
-            Color.web("#0a0e2a"), Color.web("#25306b"),
-            Color.web("#141a3c"), Color.web("#1f2a55"),
-            Color.web("#101226"),
-            Color.web("#3f6cff"), 0.30,
-            false, Color.web("#191c34"), Color.web("#01f7f2"),
-            false, false, false,
-            Color.rgb(40, 80, 255, 0.14), Color.web("#01f7f2"),
-            "BackgroundMusic_NeonCity.wav", ThemeDefinition.Silhouette.SKYLINE)),
+    NEON_CITY("霓虹都市", ThemeDefinition.builder()
+            .background("bg_neon_city")
+            .sky(Color.web("#0a0e2a"), Color.web("#25306b"))
+            .peaks(Color.web("#141a3c"), Color.web("#1f2a55"))
+            .ground(Color.web("#101226"))
+            .fog(Color.web("#3f6cff"), 0.30)
+            .track(Color.web("#191c34"), Color.web("#01f7f2"))
+            .obstacleTint(Color.rgb(40, 80, 255, 0.14))
+            .accent(Color.web("#01f7f2"))
+            .obstacleKit(ObstacleKit.URBAN)
+            .bgm("BackgroundMusic_NeonCity.wav")
+            .silhouette(ThemeDefinition.Silhouette.SKYLINE)
+            .build()),
 
-    SUBWAY("地铁隧道", new ThemeDefinition(
-            "bg_subway",
-            Color.web("#101216"), Color.web("#2c313a"),
-            Color.web("#22262e"), Color.web("#31363f"),
-            Color.web("#26292f"),
-            Color.web("#0b0c0f"), 0.40,
-            false, Color.web("#3a3e46"), Color.web("#FFD700"),
-            false, true, true,
-            Color.rgb(255, 200, 0, 0.10), Color.web("#FFD700"),
-            "BackgroundMusic_Subway.wav", ThemeDefinition.Silhouette.TUNNEL)),
+    SUBWAY("地铁隧道", ThemeDefinition.builder()
+            .background("bg_subway")
+            .sky(Color.web("#101216"), Color.web("#2c313a"))
+            .peaks(Color.web("#22262e"), Color.web("#31363f"))
+            .ground(Color.web("#26292f"))
+            .fog(Color.web("#0b0c0f"), 0.40)
+            .track(Color.web("#3a3e46"), Color.web("#FFD700"))
+            .edge(ThemeDefinition.EdgeDressing.TUNNEL_RIBS)
+            .chevrons(true)
+            .obstacleTint(Color.rgb(255, 200, 0, 0.10))
+            .accent(Color.web("#FFD700"))
+            .obstacleKit(ObstacleKit.TUNNEL)
+            .bgm("BackgroundMusic_Subway.wav")
+            .silhouette(ThemeDefinition.Silhouette.TUNNEL)
+            .build()),
 
-    SUNSET_SHRINE("落日神社", new ThemeDefinition(
-            null,
-            Color.web("#2b0d2c"), Color.web("#ff6b4a"),
-            Color.web("#4a1c40"), Color.web("#7b2d56"),
-            Color.web("#d99b66"),
-            Color.web("#ff8a5b"), 0.26,
-            true, Color.web("#c98a5b"), Color.web("#2b0d2c"),
-            true, false, false,
-            Color.rgb(255, 110, 50, 0.10), Color.web("#FF9F43"),
-            null, ThemeDefinition.Silhouette.PEAKS)),
+    SUNSET_SHRINE("落日神社", ThemeDefinition.builder()
+            .sky(Color.web("#2b0d2c"), Color.web("#ff6b4a"))
+            .peaks(Color.web("#4a1c40"), Color.web("#7b2d56"))
+            .ground(Color.web("#d99b66"))
+            .fog(Color.web("#ff8a5b"), 0.26)
+            .roadTexture(true)
+            .track(Color.web("#c98a5b"), Color.web("#2b0d2c"))
+            .scenery(Scenery.SHRINE)
+            .obstacleTint(Color.rgb(255, 110, 50, 0.10))
+            .accent(Color.web("#FF9F43"))
+            .obstacleKit(ObstacleKit.JAPANESE)
+            .silhouette(ThemeDefinition.Silhouette.PEAKS)
+            .build()),
 
-    CYBER_HIGHWAY("极光高架", new ThemeDefinition(
-            null,
-            Color.web("#061826"), Color.web("#0e4d64"),
-            Color.web("#0d2b3e"), Color.web("#16425b"),
-            Color.web("#091520"),
-            Color.web("#00f5d4"), 0.24,
-            false, Color.web("#14222c"), Color.web("#00f5d4"),
-            false, false, true,
-            Color.rgb(0, 245, 212, 0.10), Color.web("#00F5D4"),
-            "BackgroundMusic_NeonCity.wav", ThemeDefinition.Silhouette.SKYLINE));
+    CYBER_HIGHWAY("极光高架", ThemeDefinition.builder()
+            .sky(Color.web("#061826"), Color.web("#0e4d64"))
+            .peaks(Color.web("#0d2b3e"), Color.web("#16425b"))
+            .ground(Color.web("#091520"))
+            .fog(Color.web("#00f5d4"), 0.24)
+            .track(Color.web("#14222c"), Color.web("#00f5d4"))
+            .edge(ThemeDefinition.EdgeDressing.PYLONS)
+            .chevrons(true)
+            .obstacleTint(Color.rgb(0, 245, 212, 0.10))
+            .accent(Color.web("#00F5D4"))
+            .obstacleKit(ObstacleKit.URBAN)
+            .bgm("BackgroundMusic_NeonCity.wav")
+            .silhouette(ThemeDefinition.Silhouette.SKYLINE)
+            .build()),
+
+    DUNES_NIGHT("沙海星夜", ThemeDefinition.builder()
+            .sky(Color.web("#071033"), Color.web("#7a3f57"))
+            .peaks(Color.web("#d98b4a"), Color.web("#8a4d63"))
+            .ground(Color.web("#b87840"))
+            .fog(Color.web("#f7c48a"), 0.16)
+            .track(Color.web("#5c4030"), Color.web("#ffd8a8"))
+            .accent(Color.web("#ffb347"))
+            .obstacleKit(ObstacleKit.DESERT)
+            .silhouette(ThemeDefinition.Silhouette.DUNES)
+            .skyLayer(ThemeDefinition.SkyLayer.STARS)
+            .build()),
+
+    BAMBOO_DAWN("竹林晨雾", ThemeDefinition.builder()
+            .sky(Color.web("#0f3327"), Color.web("#cfe9cf"))
+            .peaks(Color.web("#2f6b46"), Color.web("#7fae86"))
+            .ground(Color.web("#3f6349"))
+            .fog(Color.web("#d7f0d7"), 0.32)
+            .track(Color.web("#2b3d33"), Color.web("#c9f5b8"))
+            .scenery(Scenery.BAMBOO)
+            .accent(Color.web("#7bd88f"))
+            .obstacleKit(ObstacleKit.JAPANESE)
+            .silhouette(ThemeDefinition.Silhouette.FOREST)
+            .build()),
+
+    GLACIER_PASS("冰川极光", ThemeDefinition.builder()
+            .sky(Color.web("#041a2e"), Color.web("#2f7f9e"))
+            .peaks(Color.web("#cfe4f5"), Color.web("#6f9fc4"))
+            .ground(Color.web("#cfe0ea"))
+            .fog(Color.web("#dff2ff"), 0.28)
+            .track(Color.web("#46606e"), Color.web("#a8f0ff"))
+            .scenery(Scenery.GLACIER)
+            .accent(Color.web("#66e0ff"))
+            .obstacleKit(ObstacleKit.SNOW)
+            .silhouette(ThemeDefinition.Silhouette.GLACIER)
+            .skyLayer(ThemeDefinition.SkyLayer.AURORA)
+            .weather(ThemeDefinition.Weather.SNOW)
+            .build()),
+
+    LAVA_CAVERN("熔岩洞窟", ThemeDefinition.builder()
+            .sky(Color.web("#140404"), Color.web("#7a1e08"))
+            .peaks(Color.web("#2a1512"), Color.web("#4a1712"))
+            .ground(Color.web("#2a1411"))
+            .fog(Color.web("#ff5a1f"), 0.30)
+            .track(Color.web("#38201b"), Color.web("#ff9a4d"))
+            .edge(ThemeDefinition.EdgeDressing.CAVERN)
+            .chevrons(true)
+            .accent(Color.web("#ff6b35"))
+            .obstacleKit(ObstacleKit.LAVA)
+            .silhouette(ThemeDefinition.Silhouette.CAVERN)
+            .weather(ThemeDefinition.Weather.EMBERS)
+            .build()),
+
+    CHANGAN_FESTIVAL("长安灯会", ThemeDefinition.builder()
+            .sky(Color.web("#1b0610"), Color.web("#8c1f24"))
+            .peaks(Color.web("#3d1119"), Color.web("#5e1a20"))
+            .ground(Color.web("#2a0c10"))
+            .fog(Color.web("#ff6b5a"), 0.22)
+            .track(Color.web("#5a2a26"), Color.web("#ffd166"))
+            .scenery(Scenery.LANTERN)
+            .accent(Color.web("#ff4d4d"))
+            .obstacleKit(ObstacleKit.CHINESE)
+            .silhouette(ThemeDefinition.Silhouette.WALL)
+            .skyLayer(ThemeDefinition.SkyLayer.STARS)
+            .build()),
+
+    ROUTE_66("66 号公路", ThemeDefinition.builder()
+            .sky(Color.web("#1e6fb8"), Color.web("#a8d8f0"))
+            .peaks(Color.web("#6b7a86"), Color.web("#97a6ae"))
+            .ground(Color.web("#8a6b45"))
+            .fog(Color.web("#f0d9a8"), 0.18)
+            .track(Color.web("#3a3a3a"), Color.web("#ffd400"))
+            .edge(ThemeDefinition.EdgeDressing.PYLONS)
+            .accent(Color.web("#ff6b35"))
+            .obstacleKit(ObstacleKit.AMERICAN)
+            .silhouette(ThemeDefinition.Silhouette.SKYLINE)
+            .build());
 
     private final String label;
     private final ThemeDefinition definition;
@@ -104,7 +204,7 @@ public enum TrackTheme {
         return all[(ordinal() + 1) % all.length];
     }
 
-    /** Deterministic theme of the day, shared by every player on that seed. */
+    /** Deterministic map of the day, shared by every player on that seed. */
     public static TrackTheme dailyTheme(long seed) {
         TrackTheme[] all = values();
         return all[(int) Math.floorMod(seed, all.length)];
@@ -130,5 +230,24 @@ public enum TrackTheme {
         order.add(start);
         order.addAll(others);
         return order.get(zoneIndex % order.size());
+    }
+
+    /**
+     * Roadside sprite sets. Held in a nested class so enum constants can use
+     * them during their own static initialization.
+     */
+    private static final class Scenery {
+        private static final List<String> UKIYO = List.of(
+                "pagoda", "sakura", "bldg_torii", "bldg_castle", "bldg_lantern",
+                "bldg_shop", "bldg_bamboo", "bldg_pine", "bldg_kitsune", "bldg_bell");
+        private static final List<String> SHRINE = List.of(
+                "bldg_torii", "sakura", "pagoda", "bldg_lantern",
+                "bldg_kitsune", "bldg_bell", "bldg_pine");
+        private static final List<String> BAMBOO = List.of(
+                "bldg_bamboo", "bldg_bell", "pagoda", "sakura", "bldg_lantern");
+        private static final List<String> GLACIER = List.of(
+                "bldg_pine", "bldg_bell");
+        private static final List<String> LANTERN = List.of(
+                "bldg_lantern", "pagoda", "bldg_bell", "bldg_shop");
     }
 }

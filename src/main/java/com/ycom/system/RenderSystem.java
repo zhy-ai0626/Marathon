@@ -29,11 +29,13 @@ import com.ycom.state.UIUtils;
 /**
  * Draws a complete frame of the running game onto the JavaFX canvas.
  *
- * <p>Renders in painter order: sky/scene backdrop, track, world objects
- * sorted far-to-near through the {@link com.ycom.render.Projector}, the
- * player (with the account-selected skin, falling back to the classic
- * sprite sheets), particles, then the HUD overlay. Stateless between
- * frames apart from the projector and the chosen skin.
+ * <p>Renders in painter order: sky/scene backdrop (with baked sky layers),
+ * parallax midground, track, themed edge dressing, roadside scenery, fog,
+ * world objects sorted far-to-near through the {@link com.ycom.render.Projector},
+ * the player (with the account-selected skin, falling back to the classic
+ * sprite sheets), particles, weather overlay, then the HUD overlay. Stateless
+ * between frames apart from the projector, the chosen skin and the weather
+ * clock.
  */
 public class RenderSystem {
     private final Canvas canvas;
@@ -53,6 +55,8 @@ public class RenderSystem {
     private String zoneBannerText = null;
     private double zoneBannerTimer = 0.0;
     private long lastRenderNanos = 0L;
+    /** Accumulated wall-clock seconds since construction; drives weather drift. */
+    private double elapsedSeconds = 0.0;
 
     public RenderSystem(Canvas canvas) {
         this(canvas, com.ycom.account.PlayerSkin.CLASSIC);
@@ -72,6 +76,7 @@ public class RenderSystem {
         this.horizonY = Config.LOGICAL_HEIGHT * 0.38;
         this.projector = new Projector(this.cx, this.horizonY);
         this.obstacleRenderer = new ObstacleRenderer(this.projector, this.horizonY);
+        this.obstacleRenderer.setTheme(this.def);
         
         registry.register(GameObject.ObjectKind.PLAYER, (gc, obj, p, cam) -> drawPlayer(gc, obj, p));
         registry.register(GameObject.ObjectKind.COIN, (gc, obj, p, cam) -> drawCoin(gc, p));
@@ -111,6 +116,7 @@ public class RenderSystem {
         }
         this.theme = nextTheme;
         this.def = nextTheme.definition();
+        this.obstacleRenderer.setTheme(this.def);
         this.hudRenderer = new com.ycom.render.HudRenderer(this.def.hudAccent());
         this.backgroundCache = null;
         this.transitionAlpha = 0.65;
@@ -125,6 +131,7 @@ public class RenderSystem {
         long now = System.nanoTime();
         double renderDt = lastRenderNanos == 0L ? 0.0 : Math.min(0.1, (now - lastRenderNanos) / 1_000_000_000.0);
         lastRenderNanos = now;
+        elapsedSeconds += renderDt;
         if (transitionAlpha > 0.0) {
             transitionAlpha = Math.max(0.0, transitionAlpha - renderDt * 1.0);
         }
@@ -144,12 +151,7 @@ public class RenderSystem {
         drawBackground(gc);
         drawMidground(gc, camera);
         drawTrack(gc, camera);
-        if (def.tunnelRibs()) {
-            drawTunnelRibs(gc, camera);
-        }
-        if (theme == com.ycom.theme.TrackTheme.CYBER_HIGHWAY) {
-            drawHighwayPylons(gc, camera);
-        }
+        drawEdgeDressing(gc, camera);
         if (def.drawScenery()) {
             drawScenery(gc, camera);
         }
@@ -157,6 +159,7 @@ public class RenderSystem {
         drawObjects(gc, frame, alpha, playerSnapshot, camera);
         drawGhost(gc, snap.ghost(), camera);
         particles.draw(gc, camX, camY, camZ, snap.particles());
+        drawWeather(gc);
         if (transitionAlpha > 0.001) {
             Color veil = def.hudAccent();
             gc.setFill(Color.color(veil.getRed(), veil.getGreen(), veil.getBlue(), transitionAlpha * 0.30));
@@ -179,6 +182,7 @@ public class RenderSystem {
         Canvas bgCanvas = new Canvas(Config.LOGICAL_WIDTH, Config.LOGICAL_HEIGHT);
         GraphicsContext gc = bgCanvas.getGraphicsContext2D();
         drawBackgroundLayer(gc);
+        drawSkyLayer(gc);
         return bgCanvas.snapshot(null, null);
     }
 
@@ -201,6 +205,11 @@ public class RenderSystem {
             case PEAKS -> drawPeaks(gc, dx);
             case SKYLINE -> drawSkyline(gc, dx);
             case TUNNEL -> drawTunnelBack(gc, dx);
+            case DUNES -> drawDunes(gc, dx);
+            case FOREST -> drawForest(gc, dx);
+            case GLACIER -> drawGlacier(gc, dx);
+            case CAVERN -> drawCavernBack(gc, dx);
+            case WALL -> drawCityWall(gc, dx);
         }
 
         gc.setFill(def.ground());
@@ -272,6 +281,278 @@ public class RenderSystem {
         gc.setStroke(UIUtils.BORDER);
         gc.setLineWidth(5.0);
         gc.strokeLine(0.0, ceilingBottom, Config.LOGICAL_WIDTH, ceilingBottom);
+    }
+
+    /** Desert: two parallax dune bands whose crests rise above the horizon. */
+    private void drawDunes(GraphicsContext gc, double dx) {
+        drawDuneBand(gc, dx * 0.55, def.farPeak(), 78.0, 300.0, 0.0);
+        drawDuneBand(gc, dx, def.nearPeak(), 122.0, 420.0, 1.9);
+    }
+
+    private void drawDuneBand(GraphicsContext gc, double shift, Color color,
+                              double amplitude, double wavelength, double phase) {
+        double step = 32.0;
+        gc.setFill(color);
+        gc.beginPath();
+        gc.moveTo(-step, Config.LOGICAL_HEIGHT);
+        for (double x = -step; x <= Config.LOGICAL_WIDTH + step; x += step) {
+            double wx = x - shift;
+            double crest = amplitude * (0.55 + 0.45 * Math.sin(wx / wavelength * 2.0 * Math.PI + phase))
+                    + amplitude * 0.18 * Math.sin(wx / (wavelength * 0.34) + phase * 2.0);
+            gc.lineTo(x, horizonY - crest);
+        }
+        gc.lineTo(Config.LOGICAL_WIDTH + step, Config.LOGICAL_HEIGHT);
+        gc.closePath();
+        gc.fill();
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(3.0);
+        gc.stroke();
+    }
+
+    /** Bamboo grove: two depth bands of stalks with node rings and leaf crowns. */
+    private void drawForest(GraphicsContext gc, double dx) {
+        drawBambooBand(gc, dx * 0.45, def.farPeak(), 30.0, 235.0, 0.42);
+        drawBambooBand(gc, dx * 0.80, def.nearPeak(), 46.0, 330.0, 0.56);
+    }
+
+    private void drawBambooBand(GraphicsContext gc, double shift, Color color,
+                                double spacing, double maxHeight, double widthRatio) {
+        double start = positiveMod(shift, spacing) - spacing;
+        Color node = color.interpolate(Color.WHITE, 0.16);
+        Color leaf = color.interpolate(Color.WHITE, 0.10);
+        for (double x = start; x < Config.LOGICAL_WIDTH + spacing; x += spacing) {
+            int idx = (int) Math.round((x - shift) / spacing);
+            double height = maxHeight * (0.45 + 0.55 * hash01(idx * 13 + 7));
+            double width = spacing * widthRatio;
+            double top = horizonY - height;
+            gc.setFill(color);
+            gc.fillRect(x, top, width, height);
+            gc.setFill(node);
+            for (double ny = top + 40.0; ny < horizonY - 6.0; ny += 64.0) {
+                gc.fillRect(x, ny, width, 3.0);
+            }
+            // Leaf crown: three tapered blades so the grove reads as foliage, not a fence.
+            gc.setFill(leaf);
+            gc.fillPolygon(new double[] { x - width * 0.5, x + width * 0.5, x + width * 1.5 },
+                    new double[] { top + 12.0, top - 14.0, top + 12.0 }, 3);
+            gc.fillPolygon(new double[] { x + width * 0.5, x + width * 1.9, x + width * 1.5 },
+                    new double[] { top + 22.0, top + 6.0, top + 26.0 }, 3);
+        }
+    }
+
+    /** Glacier: jagged ice ridges with snow caps. */
+    private void drawGlacier(GraphicsContext gc, double dx) {
+        drawIceRidge(gc, dx * 0.55, def.farPeak(), 150.0, 0.85);
+        drawIceRidge(gc, dx, def.nearPeak(), 215.0, 1.0);
+    }
+
+    private void drawIceRidge(GraphicsContext gc, double shift, Color color,
+                              double amplitude, double capStrength) {
+        double baseWidth = 168.0;
+        double start = positiveMod(shift, baseWidth) - baseWidth;
+        Color cap = color.interpolate(Color.WHITE, 0.72 * capStrength);
+        for (double x = start; x < Config.LOGICAL_WIDTH + baseWidth; x += baseWidth) {
+            int idx = (int) Math.round((x - shift) / baseWidth);
+            double width = baseWidth * (0.9 + 0.45 * hash01(idx * 31 + 3));
+            double height = amplitude * (0.45 + 0.55 * hash01(idx * 19 + 11));
+            double apexX = x + width * (0.35 + 0.3 * hash01(idx * 43 + 13));
+            gc.setFill(color);
+            gc.fillPolygon(new double[] { x, apexX, x + width },
+                    new double[] { horizonY, horizonY - height, horizonY }, 3);
+            gc.setFill(cap);
+            double capHeight = height * 0.30;
+            gc.fillPolygon(new double[] { apexX - width * 0.15, apexX, apexX + width * 0.15 },
+                    new double[] { horizonY - height + capHeight, horizonY - height, horizonY - height + capHeight }, 3);
+        }
+    }
+
+    /** Chinese city wall: crenellated rampart with gate towers and curved eaves. */
+    private void drawCityWall(GraphicsContext gc, double dx) {
+        double wallHeight = 118.0;
+        double merlon = 70.0;
+
+        gc.setFill(def.farPeak());
+        gc.fillRect(0.0, horizonY - wallHeight - 26.0, Config.LOGICAL_WIDTH, wallHeight + 26.0);
+        for (double x = positiveMod(dx * 0.5, merlon) - merlon;
+             x < Config.LOGICAL_WIDTH + merlon; x += merlon) {
+            gc.fillRect(x, horizonY - wallHeight - 50.0, merlon * 0.55, 26.0);
+        }
+
+        gc.setFill(def.nearPeak());
+        double towerWidth = 132.0;
+        double towerHeight = 205.0;
+        for (double x = positiveMod(dx, 430.0) - 430.0;
+             x < Config.LOGICAL_WIDTH + 430.0; x += 430.0) {
+            gc.fillRect(x, horizonY - towerHeight, towerWidth, towerHeight);
+            gc.fillPolygon(
+                    new double[] { x - 20.0, x + towerWidth * 0.5, x + towerWidth + 20.0 },
+                    new double[] { horizonY - towerHeight, horizonY - towerHeight - 48.0, horizonY - towerHeight },
+                    3);
+            gc.fillRect(x - 10.0, horizonY - towerHeight + 4.0, towerWidth + 20.0, 8.0);
+        }
+
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(3.0);
+        gc.strokeLine(0.0, horizonY - wallHeight, Config.LOGICAL_WIDTH, horizonY - wallHeight);
+    }
+
+    /** Lava cavern: a rock ceiling with a jagged, stalactite-studded lower edge. */    private void drawCavernBack(GraphicsContext gc, double dx) {
+        double ceiling = horizonY - 210.0;
+        gc.setFill(def.nearPeak());
+        gc.beginPath();
+        gc.moveTo(-20.0, -20.0);
+        for (double x = -20.0; x <= Config.LOGICAL_WIDTH + 20.0; x += 64.0) {
+            int idx = (int) Math.round((x - dx) / 64.0);
+            gc.lineTo(x, ceiling - 26.0 + 54.0 * hash01(idx * 23 + 5));
+        }
+        gc.lineTo(Config.LOGICAL_WIDTH + 20.0, -20.0);
+        gc.closePath();
+        gc.fill();
+        Color rim = def.laneLine();
+        gc.setStroke(Color.color(rim.getRed(), rim.getGreen(), rim.getBlue(), 0.55));
+        gc.setLineWidth(3.0);
+        gc.stroke();
+    }
+
+    /** Edge geometry that marches toward the horizon with the camera. */
+    private void drawEdgeDressing(GraphicsContext gc, Camera cam) {
+        switch (def.edge()) {
+            case TUNNEL_RIBS -> drawTunnelRibs(gc, cam);
+            case PYLONS -> drawHighwayPylons(gc, cam);
+            case CAVERN -> drawCavernWalls(gc, cam);
+            case NONE -> { }
+        }
+    }
+
+    /** Projected stalagmite clusters marching along the cave corridor. */
+    private void drawCavernWalls(GraphicsContext gc, Camera cam) {
+        double spacing = 22.0;
+        double edge = Config.LANE_WIDTH * 1.75;
+        double zOffset = positiveMod(cam.z, spacing);
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(2.0);
+        for (double dZ = 220.0 - zOffset; dZ > 4.0; dZ -= spacing) {
+            double scale = Config.FOCAL_LENGTH / dZ;
+            int idx = (int) Math.round((cam.z + dZ) / spacing);
+            double groundY = horizonY + cam.y * scale;
+            for (int side = -1; side <= 1; side += 2) {
+                int salt = side > 0 ? 5 : 9;
+                double baseX = cx + (side * edge - cam.x) * scale;
+                double halfWidth = (0.32 + 0.34 * hash01(idx * 17 + salt)) * scale;
+                double height = (1.0 + 1.8 * hash01(idx * 29 + salt + 2)) * scale;
+                gc.setFill(def.farPeak());
+                gc.fillPolygon(new double[] { baseX - halfWidth, baseX, baseX + halfWidth },
+                        new double[] { groundY, groundY - height, groundY }, 3);
+                gc.strokePolygon(new double[] { baseX - halfWidth, baseX, baseX + halfWidth },
+                        new double[] { groundY, groundY - height, groundY }, 3);
+            }
+        }
+    }
+
+    /** Static sky decoration baked into the background cache. */
+    private void drawSkyLayer(GraphicsContext gc) {
+        switch (def.skyLayer()) {
+            case STARS -> drawStarField(gc);
+            case AURORA -> drawAurora(gc);
+            case NONE -> { }
+        }
+    }
+
+    private void drawStarField(GraphicsContext gc) {
+        for (int i = 0; i < 150; i++) {
+            double x = hash01(i * 13 + 1) * Config.LOGICAL_WIDTH;
+            double y = hash01(i * 29 + 5) * horizonY * 0.92;
+            double r = 1.0 + hash01(i * 7 + 3) * 2.2;
+            gc.setFill(Color.color(1.0, 1.0, 1.0, 0.25 + 0.60 * hash01(i * 17 + 9)));
+            gc.fillOval(x, y, r, r);
+        }
+        double moonX = Config.LOGICAL_WIDTH * 0.78;
+        double moonY = horizonY * 0.24;
+        double moonSize = 96.0;
+        gc.setFill(Color.web("#fdf3c4"));
+        gc.fillOval(moonX, moonY, moonSize, moonSize);
+        gc.setFill(def.skyTop());
+        gc.fillOval(moonX + moonSize * 0.34, moonY - moonSize * 0.12,
+                moonSize * 0.92, moonSize * 0.92);
+    }
+
+    private void drawAurora(GraphicsContext gc) {
+        Color ribbon = def.hudAccent();
+        for (int band = 0; band < 3; band++) {
+            double baseY = horizonY * (0.16 + band * 0.13);
+            double alpha = 0.16 - band * 0.03;
+            gc.setStroke(Color.color(ribbon.getRed(), ribbon.getGreen(), ribbon.getBlue(), alpha));
+            gc.setLineWidth(58.0 - band * 12.0);
+            gc.beginPath();
+            for (double x = -40.0; x <= Config.LOGICAL_WIDTH + 40.0; x += 40.0) {
+                double y = baseY + Math.sin(x / 260.0 + band * 1.7) * 44.0
+                        + Math.sin(x / 92.0 + band * 0.6) * 12.0;
+                if (x <= -40.0) {
+                    gc.moveTo(x, y);
+                } else {
+                    gc.lineTo(x, y);
+                }
+            }
+            gc.stroke();
+        }
+        for (int i = 0; i < 70; i++) {
+            double x = hash01(i * 11 + 4) * Config.LOGICAL_WIDTH;
+            double y = hash01(i * 23 + 8) * horizonY * 0.70;
+            gc.setFill(Color.color(1.0, 1.0, 1.0, 0.18 + 0.35 * hash01(i * 5 + 2)));
+            gc.fillRect(x, y, 1.6, 1.6);
+        }
+    }
+
+    /** Per-frame weather overlay drawn in front of the world but behind the HUD. */
+    private void drawWeather(GraphicsContext gc) {
+        switch (def.weather()) {
+            case SNOW -> drawSnow(gc);
+            case EMBERS -> drawEmbers(gc);
+            case NONE -> { }
+        }
+    }
+
+    private void drawSnow(GraphicsContext gc) {
+        double width = Config.LOGICAL_WIDTH;
+        double height = Config.LOGICAL_HEIGHT;
+        for (int i = 0; i < 72; i++) {
+            double fall = 55.0 + hash01(i * 7 + 1) * 120.0;
+            double drift = 18.0 + hash01(i * 13 + 3) * 26.0;
+            double radius = 1.4 + hash01(i * 19 + 5) * 2.6;
+            double x = positiveMod(hash01(i * 23 + 7) * width + elapsedSeconds * drift
+                    + Math.sin(elapsedSeconds * 0.9 + i) * 12.0, width);
+            double y = positiveMod(hash01(i * 31 + 11) * height + elapsedSeconds * fall, height);
+            gc.setFill(Color.color(1.0, 1.0, 1.0, 0.30 + 0.45 * hash01(i * 37 + 13)));
+            gc.fillOval(x, y, radius, radius);
+        }
+    }
+
+    private void drawEmbers(GraphicsContext gc) {
+        Color ember = def.fog();
+        if (ember == null) {
+            return;
+        }
+        double width = Config.LOGICAL_WIDTH;
+        double height = Config.LOGICAL_HEIGHT;
+        for (int i = 0; i < 56; i++) {
+            double rise = 40.0 + hash01(i * 7 + 2) * 90.0;
+            double x = positiveMod(hash01(i * 17 + 5) * width
+                    + Math.sin(elapsedSeconds * 1.4 + i * 0.7) * 26.0, width);
+            double y = height - positiveMod(hash01(i * 29 + 9) * height + elapsedSeconds * rise, height);
+            double radius = 1.6 + hash01(i * 41 + 15) * 2.8;
+            double flicker = 0.25 + 0.55 * Math.abs(Math.sin(elapsedSeconds * 3.0 + i));
+            gc.setFill(Color.color(ember.getRed(), ember.getGreen(), ember.getBlue(), flicker));
+            gc.fillOval(x, y, radius, radius);
+        }
+    }
+
+    /** Deterministic [0,1) hash so procedural scenery never flickers. */
+    private static double hash01(int value) {
+        int x = value * 0x27d4eb2d;
+        x ^= x >>> 15;
+        x *= 0x85ebca6b;
+        x ^= x >>> 13;
+        return (x & 0x7fffffff) / (double) 0x7fffffff;
     }
 
     private void drawObjects(GraphicsContext gc, RenderFrame frame, double alpha, RenderSnapshot player, Camera cam) {
@@ -579,26 +860,24 @@ public class RenderSystem {
         }
     }
 
-    /** Horizon fog band that fades the distance into the theme's fog color. */
+    /** Horizon haze that fades in from above and out at the ground plane. */
     private void drawFog(GraphicsContext gc) {
         Color fog = def.fog();
         if (fog == null || def.fogStrength() <= 0.0) {
             return;
         }
-        gc.setFill(new LinearGradient(0.0, horizonY - 60.0, 0.0, horizonY + 120.0, false, CycleMethod.NO_CYCLE,
-                new Stop(0.0, Color.color(fog.getRed(), fog.getGreen(), fog.getBlue(), def.fogStrength())),
+        double top = horizonY - 150.0;
+        double bottom = horizonY + 20.0;
+        gc.setFill(new LinearGradient(0.0, top, 0.0, bottom, false, CycleMethod.NO_CYCLE,
+                new Stop(0.0, Color.color(fog.getRed(), fog.getGreen(), fog.getBlue(), 0.0)),
+                new Stop(0.78, Color.color(fog.getRed(), fog.getGreen(), fog.getBlue(), def.fogStrength())),
                 new Stop(1.0, Color.color(fog.getRed(), fog.getGreen(), fog.getBlue(), 0.0))));
-        gc.fillRect(0.0, horizonY - 60.0, Config.LOGICAL_WIDTH, 180.0);
+        gc.fillRect(0.0, top, Config.LOGICAL_WIDTH, bottom - top);
     }
 
-    private static final String[] SCENERY_KEYS = {
-        "pagoda", "sakura", "bldg_torii", "bldg_castle", "bldg_lantern", 
+    private static final String[] DEFAULT_SCENERY_KEYS = {
+        "pagoda", "sakura", "bldg_torii", "bldg_castle", "bldg_lantern",
         "bldg_shop", "bldg_bamboo", "bldg_pine", "bldg_kitsune", "bldg_bell"
-    };
-
-    private static final String[] SHRINE_SCENERY_KEYS = {
-        "bldg_torii", "sakura", "pagoda", "bldg_lantern",
-        "bldg_kitsune", "bldg_bell", "bldg_pine"
     };
 
     private void drawHighwayPylons(GraphicsContext gc, Camera cam) {
@@ -659,14 +938,16 @@ public class RenderSystem {
     private void drawScenery(GraphicsContext gc, Camera cam) {
         double spacing = 50.0;
         double zOffset = positiveMod(cam.z, spacing);
-        String[] keys = theme == com.ycom.theme.TrackTheme.SUNSET_SHRINE ? SHRINE_SCENERY_KEYS : SCENERY_KEYS;
-        
+        List<String> keys = def.sceneryKeys().isEmpty()
+                ? List.of(DEFAULT_SCENERY_KEYS)
+                : def.sceneryKeys();
+
         for (double dZ = 220.0 - zOffset; dZ > 1.0; dZ -= spacing) {
             double worldZ = cam.z + dZ;
             int absZ = (int) Math.round(worldZ / spacing);
-            
-            String keyLeft = keys[Math.abs(absZ * 7) % keys.length];
-            String keyRight = keys[Math.abs(absZ * 11) % keys.length];
+
+            String keyLeft = keys.get(Math.abs(absZ * 7) % keys.size());
+            String keyRight = keys.get(Math.abs(absZ * 11) % keys.size());
             
             String imgLeft = keyLeft;
             String imgRight = keyRight;

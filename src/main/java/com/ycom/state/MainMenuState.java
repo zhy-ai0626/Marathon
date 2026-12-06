@@ -7,6 +7,7 @@ import com.ycom.core.DailyChallengeStore;
 import com.ycom.core.DailySeed;
 import com.ycom.resource.AudioManager;
 import com.ycom.system.InputSystem;
+import com.ycom.theme.TrackTheme;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.text.Font;
@@ -26,6 +27,14 @@ public class MainMenuState implements GameState {
     private double time = 0.0;
     private com.ycom.core.GameMode selectedMode = com.ycom.core.GameMode.ENDLESS;
     private DailySeed.Challenge displayedChallenge;
+
+    /** Map swatch strip: one square per {@link TrackTheme}, aligned with the theme button. */
+    private static final double SWATCH_Y = 300.0;
+    private static final double SWATCH_W = 36.0;
+    private static final double SWATCH_H = 28.0;
+    private static final double SWATCH_GAP = 4.0;
+    /** Right margin so the strip never runs off the canvas, however many maps exist. */
+    private static final double SWATCH_MARGIN_RIGHT = 40.0;
 
     public MainMenuState(GameStateManager gsm, Canvas canvas, InputSystem input) {
         this.gsm = gsm;
@@ -51,7 +60,11 @@ public class MainMenuState implements GameState {
         boolean clicked = input.isMouseJustClicked();
 
         if (clicked) {
-            if (btnMode().contains(mx, my)) selectedMode = selectedMode.next();
+            int swatch = selectedMode == com.ycom.core.GameMode.DAILY ? -1 : swatchAt(mx, my);
+            if (swatch >= 0) {
+                TrackTheme picked = TrackTheme.values()[swatch];
+                com.ycom.settings.SettingsService.update(s -> s.withSelectedTheme(picked.name()));
+            } else if (btnMode().contains(mx, my)) selectedMode = selectedMode.next();
             else if (selectedMode != com.ycom.core.GameMode.DAILY && btnTheme(null).contains(mx, my)) {
                 com.ycom.theme.TrackTheme next = com.ycom.theme.TrackTheme
                         .fromId(com.ycom.settings.SettingsService.get().selectedTheme).next();
@@ -68,6 +81,79 @@ public class MainMenuState implements GameState {
                 if (!Session.isGuest()) Session.logout();
                 gsm.setState(StateId.LOGIN);
             }
+        }
+    }
+
+    /** Total width of the swatch strip, derived from the map count. */
+    private double swatchStripWidth() {
+        int n = TrackTheme.values().length;
+        return n * SWATCH_W + Math.max(0, n - 1) * SWATCH_GAP;
+    }
+
+    /** Left edge of the strip, right-aligned so it grows leftwards as maps are added. */
+    private double swatchX0() {
+        return Config.LOGICAL_WIDTH - SWATCH_MARGIN_RIGHT - swatchStripWidth();
+    }
+
+    private double swatchX(int index) {
+        return swatchX0() + index * (SWATCH_W + SWATCH_GAP);
+    }
+
+    /** Index of the map swatch under the pointer, or {@code -1}. */
+    private int swatchAt(double mx, double my) {
+        if (my < SWATCH_Y || my > SWATCH_Y + SWATCH_H) {
+            return -1;
+        }
+        for (int i = 0; i < TrackTheme.values().length; i++) {
+            double x = swatchX(i);
+            if (mx >= x && mx <= x + SWATCH_W) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Draws one palette square per map so any map is one click away. In Daily
+     * mode the strip is dimmed and locked to the day's map.
+     */
+    private void drawThemeSwatches(GraphicsContext gc, boolean locked) {
+        TrackTheme current = locked
+                ? TrackTheme.dailyTheme(displayedChallenge == null ? 0L : displayedChallenge.seed())
+                : TrackTheme.fromId(com.ycom.settings.SettingsService.get().selectedTheme);
+        double mx = input.getMouseX();
+        double my = input.getMouseY();
+
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.setFill(UIUtils.BORDER);
+        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 16));
+        gc.fillText("地图", swatchX0() - 12.0, SWATCH_Y + SWATCH_H - 8.0);
+        gc.setTextAlign(TextAlignment.LEFT);
+
+        TrackTheme[] all = TrackTheme.values();
+        for (int i = 0; i < all.length; i++) {
+            double x = swatchX(i);
+            boolean active = all[i] == current;
+            boolean hover = !locked && mx >= x && mx <= x + SWATCH_W
+                    && my >= SWATCH_Y && my <= SWATCH_Y + SWATCH_H;
+            gc.setGlobalAlpha(locked && !active ? 0.45 : 1.0);
+            gc.setFill(all[i].definition().hudAccent());
+            gc.fillRect(x, SWATCH_Y, SWATCH_W, SWATCH_H);
+            if (hover) {
+                gc.setFill(UIUtils.WHITE);
+                gc.setGlobalAlpha(0.28);
+                gc.fillRect(x, SWATCH_Y, SWATCH_W, SWATCH_H);
+                gc.setGlobalAlpha(1.0);
+            }
+            gc.setStroke(UIUtils.BORDER);
+            gc.setLineWidth(active ? 5.0 : 2.5);
+            gc.strokeRect(x, SWATCH_Y, SWATCH_W, SWATCH_H);
+            if (active) {
+                gc.setStroke(UIUtils.WHITE);
+                gc.setLineWidth(2.0);
+                gc.strokeRect(x + 4.0, SWATCH_Y + 4.0, SWATCH_W - 8.0, SWATCH_H - 8.0);
+            }
+            gc.setGlobalAlpha(1.0);
         }
     }
 
@@ -95,6 +181,7 @@ public class MainMenuState implements GameState {
         // 4. Buttons
         UIUtils.drawNeoButton(gc, input, btnMode());
         UIUtils.drawNeoButton(gc, input, btnTheme(dailyNow == null ? null : displayedChallenge));
+        drawThemeSwatches(gc, dailyNow != null);
         UIUtils.drawNeoButton(gc, input, btnEasy());
         UIUtils.drawNeoButton(gc, input, btnMedium());
         UIUtils.drawNeoButton(gc, input, btnHard());
