@@ -27,6 +27,14 @@ class RunnerOptionsTest(unittest.TestCase):
             "reset", seed="19", course="MIXED_ACTIONS", fiveActions=True, startSpeedSeconds=45
         )
 
+    def test_reset_sends_extended_obs_and_ticks_per_action_when_requested(self):
+        runner = Runner.__new__(Runner)
+        runner._request = Mock()
+        runner.reset(20, "ENDLESS", extended_obs=True, ticks_per_action=3)
+        runner._request.assert_called_once_with(
+            "reset", seed="20", course="ENDLESS", extendedObs=True, ticksPerAction=3
+        )
+
     def test_action_rate_uses_total_survived_time(self):
         metrics = dict.fromkeys(VERTICAL_EXECUTION_FIELDS, 0) | {
             "lane_changes": 0, "ignored_edge_actions": 0, "jump_actions": 0, "slide_actions": 0,

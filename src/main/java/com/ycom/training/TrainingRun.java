@@ -87,9 +87,23 @@ public final class TrainingRun {
             double baseSpeed,
             int capsules) {}
 
+    public record ExtendedObservation(
+            List<Double> obstacleTailDistances,
+            List<Double> secondObstacleDistances,
+            List<String> secondObstacleTypes,
+            double velocityY,
+            double slideRemaining,
+            double floorY) {}
+
     public record Observation(double x, int lane, double speed, List<Double> obstacleDistances,
                               double y, boolean sliding, List<String> obstacleTypes,
-                              PickupObservation pickups) {}
+                              PickupObservation pickups, ExtendedObservation extended) {
+        public Observation(double x, int lane, double speed, List<Double> obstacleDistances,
+                           double y, boolean sliding, List<String> obstacleTypes,
+                           PickupObservation pickups) {
+            this(x, lane, speed, obstacleDistances, y, sliding, obstacleTypes, pickups, null);
+        }
+    }
 
     public record Result(Observation observation, double reward, boolean terminated, boolean truncated,
                          int physicsTicks, double distanceMeters, Player.VerticalActions verticalActions,
@@ -99,6 +113,8 @@ public final class TrainingRun {
     private final boolean fiveActions;
     private final boolean pickupObs;
     private final boolean autoCapsuleRevive;
+    private final boolean extendedObs;
+    private final int ticksPerAction;
     private final List<EntitySpec> obstacles;
     private final GameSession session;
     private final ReplayRecorder recorder;
@@ -118,10 +134,17 @@ public final class TrainingRun {
     }
 
     TrainingRun(TrainingCourse course, long seed, int tickLimit, boolean fiveActions, int startSpeedSeconds) {
+        this(course, seed, tickLimit, fiveActions, startSpeedSeconds, false, TICKS_PER_ACTION);
+    }
+
+    TrainingRun(TrainingCourse course, long seed, int tickLimit, boolean fiveActions, int startSpeedSeconds,
+                boolean extendedObs, int ticksPerAction) {
         this.tickLimit = tickLimit;
         this.fiveActions = fiveActions || course == TrainingCourse.MIXED_ACTIONS;
         this.pickupObs = false;
         this.autoCapsuleRevive = false;
+        this.extendedObs = extendedObs;
+        this.ticksPerAction = validateTicksPerAction(ticksPerAction);
         obstacles = course.obstacles(seed, tickLimit);
         session = GameSession.forObstacleCourse(TrainingCourse.DIFFICULTY, seed, obstacles, false,
                 () -> died = true, startSpeedSeconds);
@@ -132,12 +155,15 @@ public final class TrainingRun {
     }
 
     private TrainingRun(Config.Difficulty difficulty, long seed, int tickLimit, int startSpeedSeconds,
-                        boolean pickupObs, boolean autoCapsuleRevive) {
+                        boolean pickupObs, boolean autoCapsuleRevive,
+                        boolean extendedObs, int ticksPerAction) {
         Config.Difficulty diff = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
         this.tickLimit = tickLimit;
         this.fiveActions = true;
         this.pickupObs = pickupObs;
         this.autoCapsuleRevive = autoCapsuleRevive;
+        this.extendedObs = extendedObs;
+        this.ticksPerAction = validateTicksPerAction(ticksPerAction);
         this.obstacles = null;
         this.session = GameSession.forEndlessTraining(diff, seed, false, this::onPlayerDied, startSpeedSeconds);
         this.recorder = startSpeedSeconds == 0
@@ -145,6 +171,14 @@ public final class TrainingRun {
                         TrackTheme.CLASSIC_UKIYO_E.name(), PlayerSkin.CLASSIC.id(),
                         null, GameMode.ENDLESS_RULES_VERSION, false, 0, 0)
                 : null;
+    }
+
+    private static int validateTicksPerAction(int ticksPerAction) {
+        if (ticksPerAction < 1 || ticksPerAction > TICKS_PER_ACTION) {
+            throw new IllegalArgumentException(
+                    "ticksPerAction must be an integer from 1 through " + TICKS_PER_ACTION + ".");
+        }
+        return ticksPerAction;
     }
 
     /** Creates a headless episode running real Endless v2 gameplay. */
@@ -166,10 +200,19 @@ public final class TrainingRun {
     /** Creates a headless Endless v2 episode with optional pickup observations and auto capsule revive. */
     public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit,
                                          int startSpeedSeconds, boolean pickupObs, boolean autoCapsuleRevive) {
+        return forEndless(difficulty, seed, tickLimit, startSpeedSeconds, pickupObs, autoCapsuleRevive,
+                false, TICKS_PER_ACTION);
+    }
+
+    /** Creates a headless Endless v2 episode with optional v3 extended observation and decision stride. */
+    public static TrainingRun forEndless(Config.Difficulty difficulty, long seed, int tickLimit,
+                                         int startSpeedSeconds, boolean pickupObs, boolean autoCapsuleRevive,
+                                         boolean extendedObs, int ticksPerAction) {
         if (tickLimit <= 0 || tickLimit > Replay.MAX_DURATION_TICKS) {
             throw new IllegalArgumentException("Invalid endless episode tick limit: " + tickLimit);
         }
-        return new TrainingRun(difficulty, seed, tickLimit, startSpeedSeconds, pickupObs, autoCapsuleRevive);
+        return new TrainingRun(difficulty, seed, tickLimit, startSpeedSeconds, pickupObs, autoCapsuleRevive,
+                extendedObs, ticksPerAction);
     }
 
     public int score() {
@@ -234,7 +277,7 @@ public final class TrainingRun {
         }
         double startZ = session.player().getZ();
         revivedThisStep = false;
-        for (int i = 0; i < TICKS_PER_ACTION && !finished(); i++) {
+        for (int i = 0; i < ticksPerAction && !finished(); i++) {
             input.tick(i == 0 ? action : Action.KEEP);
             if (recorder != null) {
                 recorder.sample(input, session.ticks());
@@ -275,30 +318,66 @@ public final class TrainingRun {
         List<Double> distances = new ArrayList<>(List.of(
                 OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS));
         List<String> types = fiveActions ? new ArrayList<>(List.of("NONE", "NONE", "NONE")) : List.of();
+        List<Double> tailDistances = extendedObs
+                ? new ArrayList<>(List.of(0.0, 0.0, 0.0)) : null;
+        List<Double> secondDistances = extendedObs
+                ? new ArrayList<>(List.of(OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS)) : null;
+        List<String> secondTypes = extendedObs
+                ? new ArrayList<>(List.of("NONE", "NONE", "NONE")) : null;
+
         if (obstacles != null) {
             while (firstUpcoming < obstacles.size() && passed(obstacles.get(firstUpcoming), playerRear)) {
                 firstUpcoming++;
             }
             for (int i = firstUpcoming; i < obstacles.size(); i++) {
                 EntitySpec obstacle = obstacles.get(i);
-                double distance = Math.max(0.0, obstacle.relZ - halfDepth(obstacle.type) - playerFront);
+                double hd = halfDepth(obstacle.type);
+                double distance = Math.max(0.0, obstacle.relZ - hd - playerFront);
                 if (distance >= OBSERVATION_RANGE_METERS) {
                     break;
                 }
                 int laneIndex = obstacle.lane - Config.MIN_LANE;
-                if (distance < distances.get(laneIndex)) {
-                    distances.set(laneIndex, distance);
-                    if (fiveActions) {
-                        types.set(laneIndex, obstacle.type.name());
-                    }
-                }
+                double tailDist = Math.max(0.0, obstacle.relZ + hd - playerRear);
+                recordLaneObstacle(laneIndex, distance, tailDist, obstacle.type.name(),
+                        distances, types, tailDistances, secondDistances, secondTypes);
             }
         } else {
-            observeLiveWorld(player, playerFront, playerRear, distances, types);
+            observeLiveWorld(player, playerFront, playerRear, distances, types,
+                    tailDistances, secondDistances, secondTypes);
         }
         PickupObservation pickups = pickupObs ? observePickups(player, playerFront, playerRear) : null;
+        ExtendedObservation extended = extendedObs
+                ? new ExtendedObservation(
+                        List.copyOf(tailDistances),
+                        List.copyOf(secondDistances),
+                        List.copyOf(secondTypes),
+                        player.velocityY(),
+                        player.slideRemainingSeconds(),
+                        player.floorY())
+                : null;
         return new Observation(player.getX(), player.lane(), Config.BASE_SPEED * TimeManager.getWorldRate(),
-                List.copyOf(distances), player.getY(), player.isSliding(), List.copyOf(types), pickups);
+                List.copyOf(distances), player.getY(), player.isSliding(), List.copyOf(types), pickups, extended);
+    }
+
+    private void recordLaneObstacle(int laneIndex, double distance, double tailDistance, String typeName,
+                                    List<Double> distances, List<String> types,
+                                    List<Double> tailDistances, List<Double> secondDistances, List<String> secondTypes) {
+        double firstDist = distances.get(laneIndex);
+        if (distance < firstDist) {
+            if (extendedObs) {
+                secondDistances.set(laneIndex, firstDist);
+                secondTypes.set(laneIndex, firstDist < OBSERVATION_RANGE_METERS && fiveActions
+                        ? types.get(laneIndex) : "NONE");
+                tailDistances.set(laneIndex, tailDistance);
+            }
+            distances.set(laneIndex, distance);
+            if (fiveActions) {
+                types.set(laneIndex, typeName);
+            }
+        } else if (extendedObs && distance < secondDistances.get(laneIndex)) {
+            secondDistances.set(laneIndex, distance);
+            secondTypes.set(laneIndex, typeName);
+        }
     }
 
     private PickupObservation observePickups(Player player, double playerFront, double playerRear) {
@@ -363,7 +442,8 @@ public final class TrainingRun {
     }
 
     private void observeLiveWorld(Player player, double playerFront, double playerRear,
-                                  List<Double> distances, List<String> types) {
+                                  List<Double> distances, List<String> types,
+                                  List<Double> tailDistances, List<Double> secondDistances, List<String> secondTypes) {
         for (GameObject obj : session.worldObjects()) {
             if (!obj.isActive() || !(obj instanceof Obstacle obs)) {
                 continue;
@@ -383,6 +463,7 @@ public final class TrainingRun {
             if (distance >= OBSERVATION_RANGE_METERS) {
                 continue;
             }
+            double tailDistance = Math.max(0.0, obs.getZ() + halfDepth - playerRear);
             String mappedType = switch (method) {
                 case JUMP -> "JUMP_OBSTACLE";
                 case SLIDE -> "SLIDE_OBSTACLE";
@@ -405,13 +486,8 @@ public final class TrainingRun {
                 for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
                     double laneX = lane * Config.LANE_WIDTH;
                     if (laneX >= minX - hitHalfWidth && laneX <= maxX + hitHalfWidth) {
-                        int laneIndex = lane - Config.MIN_LANE;
-                        if (distance < distances.get(laneIndex)) {
-                            distances.set(laneIndex, distance);
-                            if (fiveActions) {
-                                types.set(laneIndex, mappedType);
-                            }
-                        }
+                        recordLaneObstacle(lane - Config.MIN_LANE, distance, tailDistance, mappedType,
+                                distances, types, tailDistances, secondDistances, secondTypes);
                     }
                 }
                 continue;
@@ -419,13 +495,8 @@ public final class TrainingRun {
             double laneTolerance = Math.max(Config.LANE_WIDTH / 2.0, (obs.getWidth() + Config.PLAYER_WIDTH) / 2.0);
             for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
                 if (Math.abs(obs.getX() - lane * Config.LANE_WIDTH) <= laneTolerance) {
-                    int laneIndex = lane - Config.MIN_LANE;
-                    if (distance < distances.get(laneIndex)) {
-                        distances.set(laneIndex, distance);
-                        if (fiveActions) {
-                            types.set(laneIndex, mappedType);
-                        }
-                    }
+                    recordLaneObstacle(lane - Config.MIN_LANE, distance, tailDistance, mappedType,
+                            distances, types, tailDistances, secondDistances, secondTypes);
                 }
             }
         }

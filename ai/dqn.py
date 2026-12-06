@@ -28,14 +28,20 @@ PICKUP_ITEM_TYPES = ("MAGNET", "ENERGY_DRINK", "TREADMILL", "REVIVAL_CAPSULE", "
 PICKUP_EXTRA_INPUT_SIZE = 32
 ENDLESS_PICKUP_INPUT_SIZE = MIXED_INPUT_SIZE + PICKUP_EXTRA_INPUT_SIZE
 ENDLESS_PICKUP_HIDDEN_SIZE = 128
+ENDLESS_V3_INPUT_SIZE = 122
+ENDLESS_V3_HIDDEN_SIZE = 256
 MAGNET_DURATION_SECONDS = 10.0
 BOOST_DURATION_SECONDS = 3.0
 MULTIPLIER_DURATION_SECONDS = 10.0
 OBS_VERSION_V1 = 1
 OBS_VERSION_V2 = 2
+OBS_VERSION_V3 = 3
 OBSTACLE_TYPES = ("NONE", "LANE_BLOCK", "JUMP_OBSTACLE", "SLIDE_OBSTACLE")
 LEFT_LANE_FEATURE = 1
 RIGHT_LANE_FEATURE = 3
+Y_NORM_FEATURE = 6
+VEL_Y_NORM_FEATURE = 7
+FLOOR_Y_NORM_FEATURE = 8
 DISCOUNT = 0.99
 BATCH_SIZE = 64
 REPLAY_SIZE = 50_000
@@ -94,7 +100,117 @@ def encode_observation(observation, course="LANE_BLOCKS", *, pickups=False):
     return np.asarray(features, dtype=np.float32)
 
 
+def encode_observation_v3(observation, prev_action=0):
+    """Encode extended v3 observation with Top-2 obstacles, vertical physics, ego slots, and prev_action."""
+    lane = int(observation["lane"])
+    speed = float(observation["speed"])
+    distances = observation["obstacleDistances"]
+    obs_types = observation.get("obstacleTypes") or ["NONE", "NONE", "NONE"]
+    y = float(observation.get("y", 0.0))
+    sliding = bool(observation.get("sliding", False))
+    ext = observation.get("extended") or {}
+    tails = ext.get("obstacleTailDistances") or [0.0, 0.0, 0.0]
+    dists2 = ext.get("secondObstacleDistances") or [60.0, 60.0, 60.0]
+    types2 = ext.get("secondObstacleTypes") or ["NONE", "NONE", "NONE"]
+    vel_y = float(ext.get("velocityY", 0.0))
+    slide_rem = float(ext.get("slideRemaining", 0.0))
+    floor_y = float(ext.get("floorY", 0.0))
+    p = observation.get("pickups")
+    base_speed = float(p["baseSpeed"]) if p is not None else speed
+    grounded = abs(y - floor_y) <= 0.05
+    on_elevated = floor_y > 0.05
+    ttc_window = max(speed * 0.60, 1.0)
+
+    # 1. Global player state + prev_action (18 dims)
+    features = [
+        float(observation["x"]) / 4.0,
+        float(lane == -1),
+        float(lane == 0),
+        float(lane == 1),
+        speed / 35.0,
+        base_speed / 35.0,
+        y / 3.3,
+        vel_y / 20.0,
+        floor_y / 3.3,
+        float(grounded),
+        float(sliding),
+        min(slide_rem / 0.75, 1.0),
+        float(on_elevated),
+    ]
+    features.extend(float(prev_action == a) for a in range(MIXED_ACTION_COUNT))
+
+    # 2. Absolute 3-lane Top-1 & Top-2 obstacle block (3 * 13 = 39 dims)
+    for i in range(3):
+        d1 = float(distances[i])
+        d2 = float(dists2[i])
+        t1 = obs_types[i]
+        t2 = types2[i]
+        features.extend((
+            min(d1 / 60.0, 1.0),
+            min(d1 / 15.0, 1.0),
+            min(d1 / ttc_window, 1.0),
+            min(float(tails[i]) / 15.0, 1.0),
+        ))
+        features.extend(float(t1 == cat) for cat in OBSTACLE_TYPES)
+        features.append(min(d2 / 60.0, 1.0))
+        features.extend(float(t2 == cat) for cat in OBSTACLE_TYPES)
+
+    # 3. Ego-centric relative 3-slot summary: current (0), left (-1), right (+1) (3 * 11 = 33 dims)
+    cur_idx = lane + 1
+    for offset in (0, -1, 1):
+        target = cur_idx + offset
+        if 0 <= target < 3:
+            d1 = float(distances[target])
+            d2 = float(dists2[target])
+            t1 = obs_types[target]
+            t2 = types2[target]
+            features.extend((
+                1.0,
+                min(d1 / 15.0, 1.0),
+                min(d1 / ttc_window, 1.0),
+                min(float(tails[target]) / 15.0, 1.0),
+            ))
+            features.extend(float(t1 == cat) for cat in OBSTACLE_TYPES)
+            features.extend((
+                min(d2 / 30.0, 1.0),
+                float(t2 == "LANE_BLOCK"),
+                float(t2 in ("JUMP_OBSTACLE", "SLIDE_OBSTACLE")),
+            ))
+        else:
+            features.extend((0.0, 0.0, 0.0, 1.0))
+            features.extend((0.0, 1.0, 0.0, 0.0))  # out-of-bounds wall = LANE_BLOCK
+            features.extend((0.0, 1.0, 0.0))
+
+    # 4. Pickup & active effect block (32 dims)
+    if p is None:
+        features.extend((1.0, 1.0, 1.0))
+        features.extend((0.0, 0.0, 0.0))
+        features.extend((0.0, 0.0, 0.0))
+        features.extend((1.0, 1.0, 1.0))
+        features.extend([0.0] * (3 * len(PICKUP_ITEM_TYPES)))
+        features.extend((0.0, 0.0, 0.0))
+        features.append(speed / 30.0)
+        features.append(0.0)
+    else:
+        features.extend(min(float(d) / 60.0, 1.0) for d in p["coinDistances"])
+        features.extend(min(float(c) / 10.0, 1.0) for c in p["coinCounts30m"])
+        features.extend(float(bool(h)) for h in p["coinHigh"])
+        features.extend(min(float(d) / 60.0, 1.0) for d in p["itemDistances"])
+        for item_type in p["itemTypes"]:
+            features.extend(float(item_type == category) for category in PICKUP_ITEM_TYPES)
+        features.extend((
+            min(float(p["magnetRemaining"]) / MAGNET_DURATION_SECONDS, 1.0),
+            min(float(p["boostRemaining"]) / BOOST_DURATION_SECONDS, 1.0),
+            min(float(p["multiplierRemaining"]) / MULTIPLIER_DURATION_SECONDS, 1.0),
+            float(p["baseSpeed"]) / 30.0,
+            min(float(p["capsules"]), 1.0),
+        ))
+    return np.asarray(features, dtype=np.float32)
+
+
 def network_shape(course):
+    if course == "ENDLESS_V3":
+        return ENDLESS_V3_INPUT_SIZE, ENDLESS_V3_HIDDEN_SIZE, MIXED_ACTION_COUNT
     if course == "ENDLESS_PICKUP":
         return ENDLESS_PICKUP_INPUT_SIZE, ENDLESS_PICKUP_HIDDEN_SIZE, MIXED_ACTION_COUNT
     if course == "MIXED_ACTIONS":
@@ -122,6 +238,20 @@ def mask_edge_values(values, states):
     blocked = torch.zeros_like(values, dtype=torch.bool)
     blocked[..., LEFT] = states[..., LEFT_LANE_FEATURE].bool()
     blocked[..., RIGHT] = states[..., RIGHT_LANE_FEATURE].bool()
+    return values.masked_fill(blocked, -torch.inf)
+
+
+def mask_valid_actions(values, states, *, mask_edge_actions=True, mask_airborne=False):
+    blocked = torch.zeros_like(values, dtype=torch.bool)
+    if mask_edge_actions:
+        blocked[..., LEFT] = states[..., LEFT_LANE_FEATURE].bool()
+        blocked[..., RIGHT] = states[..., RIGHT_LANE_FEATURE].bool()
+    if mask_airborne:
+        height_above_floor = (states[..., Y_NORM_FEATURE] - states[..., FLOOR_Y_NORM_FEATURE]) * 3.3
+        vy = states[..., VEL_Y_NORM_FEATURE] * 20.0
+        airborne_unbufferable = (vy > 0.1) | (height_above_floor > 1.2)
+        blocked[..., JUMP] = airborne_unbufferable
+        blocked[..., SLIDE] = airborne_unbufferable
     return values.masked_fill(blocked, -torch.inf)
 
 

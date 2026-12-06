@@ -241,4 +241,12 @@ public class Player extends AnimatedObject {
     public double floorY() {
         return floorY;
     }
+
+    public double velocityY() {
+        return velocityY;
+    }
+
+    public double slideRemainingSeconds() {
+        return Math.max(0.0, slideTimer);
+    }
 }

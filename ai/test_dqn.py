@@ -182,3 +182,37 @@ class DqnTest(unittest.TestCase):
             }, v2_path)
             self.assertEqual(dqn.load_policy(v2_path)(obs), 2)
             self.assertEqual(dqn.load_policy(v2_path)(obs_no_pickups), 2)
+
+    def test_v3_encoding_shape_and_airborne_action_mask(self):
+        self.assertEqual(dqn.network_shape("ENDLESS_V3"), (122, 256, 5))
+        obs = {
+            "x": -4.0, "lane": -1, "speed": 28.0, "y": 2.4, "sliding": False,
+            "obstacleDistances": [0.0, 12.0, 60.0],
+            "obstacleTypes": ["LANE_BLOCK", "JUMP_OBSTACLE", "NONE"],
+            "extended": {
+                "obstacleTailDistances": [5.5, 13.2, 0.0],
+                "secondObstacleDistances": [18.0, 30.0, 60.0],
+                "secondObstacleTypes": ["SLIDE_OBSTACLE", "NONE", "NONE"],
+                "velocityY": 8.0,
+                "slideRemaining": 0.0,
+                "floorY": 0.0,
+            },
+        }
+        vec = dqn.encode_observation_v3(obs, prev_action=dqn.JUMP)
+        self.assertEqual(vec.shape, (dqn.ENDLESS_V3_INPUT_SIZE,))
+        self.assertAlmostEqual(float(vec[dqn.Y_NORM_FEATURE]), 2.4 / 3.3, places=5)
+        self.assertAlmostEqual(float(vec[dqn.VEL_Y_NORM_FEATURE]), 8.0 / 20.0, places=5)
+        self.assertAlmostEqual(float(vec[13 + dqn.JUMP]), 1.0, places=5)
+
+        values = torch.tensor([[1.0, 9.0, 2.0, 8.0, 7.0]])
+        masked = dqn.mask_valid_actions(values, torch.from_numpy(vec).unsqueeze(0),
+                                        mask_edge_actions=True, mask_airborne=True)
+        # lane == -1 masks LEFT; vy > 0.1 masks JUMP and SLIDE -> RIGHT(2) wins over KEEP(0).
+        self.assertEqual(int(masked.argmax(dim=1).item()), dqn.RIGHT)
+
+        # Descending close to ground (vy <= 0.1, y - floorY <= 1.2) keeps JUMP/SLIDE unmasked for buffer.
+        obs["y"] = 0.6
+        obs["extended"]["velocityY"] = -6.0
+        vec_desc = torch.from_numpy(dqn.encode_observation_v3(obs)).unsqueeze(0)
+        masked_desc = dqn.mask_valid_actions(values, vec_desc, mask_edge_actions=True, mask_airborne=True)
+        self.assertEqual(int(masked_desc.argmax(dim=1).item()), dqn.JUMP)

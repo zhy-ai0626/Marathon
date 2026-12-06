@@ -56,6 +56,12 @@ public final class TrainingServer {
     private Map<String, Object> reset(Map<String, Object> request) {
         String seed = Json.getString(request, "seed", "");
         String courseName = Json.getString(request, "course", "LANE_BLOCKS");
+        Object extendedObs = request.getOrDefault("extendedObs", false);
+        if (!(extendedObs instanceof Boolean enableExtendedObs)) {
+            throw new IllegalArgumentException("extendedObs must be a boolean.");
+        }
+        int ticksPerAction = wholeSeconds(request.getOrDefault("ticksPerAction", TrainingRun.TICKS_PER_ACTION),
+                "ticksPerAction", 1, TrainingRun.TICKS_PER_ACTION);
         if ("ENDLESS".equals(courseName)) {
             Config.Difficulty difficulty = Config.Difficulty.valueOf(
                     Json.getString(request, "difficulty", Config.DEFAULT_DIFFICULTY.name()));
@@ -73,7 +79,7 @@ public final class TrainingServer {
                 throw new IllegalArgumentException("autoCapsuleRevive must be a boolean.");
             }
             run = TrainingRun.forEndless(difficulty, Long.parseLong(seed), tickLimit, startSpeedSeconds,
-                    enablePickupObs, enableAutoCapsuleRevive);
+                    enablePickupObs, enableAutoCapsuleRevive, enableExtendedObs, ticksPerAction);
             return encode(run.initialState(), run);
         }
         TrainingCourse course = TrainingCourse.valueOf(courseName);
@@ -86,7 +92,8 @@ public final class TrainingServer {
         int tickLimit = request.containsKey("durationSeconds")
                 ? wholeSeconds(request.get("durationSeconds"), "durationSeconds", 1, MAX_DURATION_SECONDS) * TICKS_PER_SECOND
                 : course.tickLimit();
-        run = new TrainingRun(course, Long.parseLong(seed), tickLimit, enableFiveActions, startSpeedSeconds);
+        run = new TrainingRun(course, Long.parseLong(seed), tickLimit, enableFiveActions, startSpeedSeconds,
+                enableExtendedObs, ticksPerAction);
         return encode(run.initialState(), run);
     }
 
@@ -167,6 +174,17 @@ public final class TrainingServer {
         } else if (run.revives() > 0) {
             reply.put("revives", run.revives());
             reply.put("firstDeathDistanceMeters", run.firstDeathDistanceMeters());
+        }
+        TrainingRun.ExtendedObservation extended = obs.extended();
+        if (extended != null) {
+            Map<String, Object> extMap = new LinkedHashMap<>();
+            extMap.put("obstacleTailDistances", extended.obstacleTailDistances());
+            extMap.put("secondObstacleDistances", extended.secondObstacleDistances());
+            extMap.put("secondObstacleTypes", extended.secondObstacleTypes());
+            extMap.put("velocityY", extended.velocityY());
+            extMap.put("slideRemaining", extended.slideRemaining());
+            extMap.put("floorY", extended.floorY());
+            observation.put("extended", extMap);
         }
         return reply;
     }

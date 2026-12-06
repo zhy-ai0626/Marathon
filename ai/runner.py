@@ -76,7 +76,8 @@ class Runner:
         return response
 
     def reset(self, seed, course="LANE_BLOCKS", *, duration_seconds=None, five_actions=False,
-              start_speed_seconds=None, difficulty=None, pickup_obs=False, auto_capsule_revive=False):
+              start_speed_seconds=None, difficulty=None, pickup_obs=False, auto_capsule_revive=False,
+              extended_obs=False, ticks_per_action=None):
         fields = {"seed": str(seed), "course": course}
         if duration_seconds is not None:
             fields["durationSeconds"] = duration_seconds
@@ -90,6 +91,10 @@ class Runner:
             fields["pickupObs"] = True
         if auto_capsule_revive:
             fields["autoCapsuleRevive"] = True
+        if extended_obs:
+            fields["extendedObs"] = True
+        if ticks_per_action is not None:
+            fields["ticksPerAction"] = ticks_per_action
         return self._request("reset", **fields)
 
     def step(self, action):
@@ -221,9 +226,165 @@ def greedy_rule_action(observation):
     return KEEP
 
 
+def v3_rule_action(observation):
+    """Rule policy using v3 Top-2 obstacles, tail distances, floorY, and speed-aware timing."""
+    current = observation["lane"] + 1
+    types = observation["obstacleTypes"]
+    dists = observation["obstacleDistances"]
+    speed = observation["speed"]
+    y = observation["y"]
+    sliding = observation["sliding"]
+    ext = observation.get("extended") or {}
+    tails = ext.get("obstacleTailDistances") or [0.0, 0.0, 0.0]
+    types2 = ext.get("secondObstacleTypes") or ["NONE", "NONE", "NONE"]
+    dists2 = ext.get("secondObstacleDistances") or [60.0, 60.0, 60.0]
+    floor_y = float(ext.get("floorY", 0.0))
+    slide_rem = float(ext.get("slideRemaining", 0.0))
+    grounded = abs(y - floor_y) <= 0.05
+
+    obs_type = types[current]
+    gap = dists[current]
+    obs_type2 = types2[current]
+    gap2 = dists2[current]
+
+    def can_cross_center(target):
+        if abs(target - current) != 2:
+            return True
+        if dists[1] == 0.0 and tails[1] > 0.0:
+            return False
+        if types[1] == "LANE_BLOCK" and dists[1] <= speed * 0.25:
+            return False
+        return dists[1] > speed * 0.20
+
+    def lane_safety_score(target):
+        turns = abs(target - current)
+        if target != current and not can_cross_center(target):
+            return -1e6
+        if target != current and dists[target] == 0.0 and tails[target] > 0.0:
+            return -1e5 - tails[target]
+        t1, d1 = types[target], dists[target]
+        t2, d2 = types2[target], dists2[target]
+        # Effective clear distance before hitting an impassable barrier or bad combo.
+        if t1 == "LANE_BLOCK":
+            horizon = d1
+        elif t1 in ("JUMP_OBSTACLE", "SLIDE_OBSTACLE"):
+            horizon = d2 if t2 == "LANE_BLOCK" else 60.0
+            # Avoid jumping straight into a follow-up SLIDE obstacle in the target lane.
+            if t1 == "JUMP_OBSTACLE" and t2 == "SLIDE_OBSTACLE" and d2 - d1 < 13.5:
+                horizon = min(horizon, d1)
+        else:
+            horizon = 60.0
+        # Require minimum arrival margin when switching lanes.
+        min_margin = speed * (0.14 + 0.10 * turns)
+        if target != current and t1 == "LANE_BLOCK" and d1 <= min_margin:
+            return -1e4 + d1
+        if target != current and t1 in ("JUMP_OBSTACLE", "SLIDE_OBSTACLE") and d1 <= speed * (0.10 + 0.08 * turns):
+            return -5e3 + d1
+        return horizon - 0.5 * turns
+
+    # On a ramp or container roof: hold lane so we never step off the roof edge at 1.2 < |dx| < 1.825.
+    if floor_y > 0.05:
+        if obs_type == "LANE_BLOCK" and gap <= speed * 0.45:
+            best = max((l for l in range(3) if l != current), key=lane_safety_score)
+            if lane_safety_score(best) > lane_safety_score(current):
+                return LEFT if best < current else RIGHT
+        return KEEP
+
+    # Vertical obstacles in current lane.
+    if obs_type == "JUMP_OBSTACLE":
+        jump_into_slide = (obs_type2 == "SLIDE_OBSTACLE" and gap2 - gap < 13.5)
+        if jump_into_slide and grounded:
+            best = max(range(3), key=lane_safety_score)
+            if best != current and lane_safety_score(best) > gap + 3.0:
+                return LEFT if best < current else RIGHT
+        if grounded and 0.5 <= gap <= 9.5:
+            return JUMP
+        if not grounded and not (y > 0.2):
+            return KEEP
+
+    if obs_type == "SLIDE_OBSTACLE":
+        if grounded and not sliding and gap <= max(4.6, speed * 0.28):
+            return SLIDE
+        if sliding and slide_rem < 0.28 and gap <= speed * 0.25:
+            return SLIDE
+
+    # Lane block ahead (or airborne/blocked over an action obstacle we cannot clear in-lane).
+    lane_center = observation["lane"] * 4.0
+    remaining_widths = abs(lane_center - observation["x"]) / 4.0
+    evade_dist = speed * (0.50 + 0.10 * remaining_widths)
+    need_evade = (obs_type == "LANE_BLOCK" and gap <= evade_dist)
+    if not grounded and obs_type in ("JUMP_OBSTACLE", "SLIDE_OBSTACLE") and gap <= speed * 0.30:
+        # Airborne and heading into a slide/jump barrier: switch out if a safe lane exists.
+        if obs_type == "SLIDE_OBSTACLE" or y < 0.5:
+            need_evade = True
+
+    if need_evade:
+        best = max(range(3), key=lane_safety_score)
+        if best != current and lane_safety_score(best) > -1e4:
+            return LEFT if best < current else RIGHT
+        return KEEP
+
+    # Opportunistic pickup collection in demonstrably safe lanes.
+    pickups = observation.get("pickups")
+    if pickups is None or not grounded or sliding:
+        return KEEP
+
+    def is_safe_for_greed(target):
+        if target != current and not can_cross_center(target):
+            return False
+        if target != current and dists[target] == 0.0 and tails[target] > 0.0:
+            return False
+        turns = abs(target - current)
+        t1, d1 = types[target], dists[target]
+        t2, d2 = types2[target], dists2[target]
+        if t1 == "LANE_BLOCK" and d1 <= speed * (0.70 + 0.18 * turns):
+            return False
+        if t1 in ("JUMP_OBSTACLE", "SLIDE_OBSTACLE") and d1 <= speed * (0.50 + 0.15 * turns):
+            return False
+        if t2 == "LANE_BLOCK" and d2 <= speed * (0.75 + 0.18 * turns):
+            return False
+        return True
+
+    safe_lanes = [lane for lane in range(3) if is_safe_for_greed(lane)]
+    magnet_active = pickups["magnetRemaining"] > 0.5
+    if safe_lanes:
+        def greed_score(lane):
+            coin_score = 0.0
+            if not magnet_active:
+                cdist = pickups["coinDistances"][lane]
+                coin_bonus = max(0.0, (30.0 - cdist) / 30.0) if cdist < 30.0 else 0.0
+                coin_score = float(pickups["coinCounts30m"][lane]) + coin_bonus
+            idist = pickups["itemDistances"][lane]
+            itype = pickups["itemTypes"][lane]
+            item_score = (
+                ITEM_GREEDY_WEIGHTS.get(itype, 0.0) * (1.0 + max(0.0, (35.0 - idist) / 35.0))
+                if idist <= 35.0 else 0.0
+            )
+            stay_bonus = 0.5 if lane == current else 0.0
+            return coin_score + item_score + stay_bonus
+
+        best = max(safe_lanes, key=lambda lane: (greed_score(lane), lane == current))
+        if best != current:
+            return LEFT if best < current else RIGHT
+
+    if (
+        pickups["coinHigh"][current]
+        and 0.5 < pickups["coinDistances"][current] <= 6.0
+        and pickups["magnetRemaining"] <= 0.1
+    ):
+        has_close_slide = (
+            (obs_type == "SLIDE_OBSTACLE" and gap < 17.0)
+            or (obs_type2 == "SLIDE_OBSTACLE" and gap2 < 17.0)
+        )
+        if not has_close_slide and (obs_type == "NONE" or gap > speed * 0.75):
+            return JUMP
+
+    return KEEP
+
+
 def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=None,
                 five_actions=False, difficulty=None, pickup_obs=False, auto_capsule_revive=False,
-                decision_trace=None):
+                extended_obs=False, ticks_per_action=None, decision_trace=None):
     reset_options = {}
     if duration_seconds is not None:
         reset_options["duration_seconds"] = duration_seconds
@@ -235,6 +396,10 @@ def run_episode(runner, seed, policy, course="LANE_BLOCKS", *, duration_seconds=
         reset_options["pickup_obs"] = True
     if auto_capsule_revive:
         reset_options["auto_capsule_revive"] = True
+    if extended_obs:
+        reset_options["extended_obs"] = True
+    if ticks_per_action is not None:
+        reset_options["ticks_per_action"] = ticks_per_action
     result = runner.reset(seed, course, **reset_options)
     lane_changes = ignored_edge_actions = 0
     jump_actions = slide_actions = 0
