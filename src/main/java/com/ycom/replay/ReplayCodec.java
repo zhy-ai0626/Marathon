@@ -18,7 +18,7 @@ import java.util.StringJoiner;
 public final class ReplayCodec {
 
     public static final int FORMAT_VERSION = 1;
-    public static final String GAME_VERSION = "2.0.0";
+    public static final String GAME_VERSION = "2.1.0";
 
     private ReplayCodec() {}
 

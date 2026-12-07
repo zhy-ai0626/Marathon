@@ -369,6 +369,19 @@ python3 ai/evaluate_endless.py \
   --extra-model endless_v3=ai/artifacts/endless-v3/model.pt
 ```
 
+## V3.5 屋顶安全微调与纯 Java 游戏内接入
+
+在 V3 基础上引入物理净空屏蔽 `mask_roof_sidestep`（`floorY > 0.05` 且 `(y - floorY) <= 0.15` 时锁定 `LEFT`/`RIGHT`，消除 94% 的集装箱侧滑撞车）并在 11 地图每 800 m 轮换（`--use-theme-kits`）下完成 75 万步稳态微调（`step=300,000` 选中 `ai/artifacts/endless-v3.5/model.pt`）：
+
+- 全新留出集 `92000..92099`（MEDIUM, 120s, 11 图轮换）：均值 **`2314.85 m`**（中位 `2196.11 m`），30s 存活 **`91/100`**，800m 到达 **`91/100`**，120s 完赛 **`16/100`**，集装箱撞击 **`0/100`**（对比 V3 `1747.04 m`、`v3_rule` `1441.43 m`）。
+- 跨难度 `HARD` 零样本（`92000..92049`, 50 局）：均值 **`1724.42 m`**，30s / 800m 均为 **`39/50 (78%)`**，集装箱撞击 **`0/50`**。
+- 使用 `ai/export_java_weights.py` 将模型导出为纯 Java 大端 float32 权重 `src/main/resources/assets/ai/endless_v3_dueling.bin`（~642 KB），由 `com.ycom.ai`（`DuelingQNet` + `EndlessV3Observer` + `AiActionInput` + `AiGhostSimulator`）在游戏主菜单直接驱动 **「AI 观战」** 与 **「挑战 AI 影子」**（`DuelingQNetTest` 验证前向输出与 PyTorch 误差 `< 1e-5`）。
+
+```bash
+python3 ai/export_java_weights.py
+./mvnw -o -Dtest=DuelingQNetTest,EndlessV3ObserverTest,AiGhostSimulatorTest test
+```
+
 ## 训练接口
 
 `dqn.py` 与基线共用 `runner.py` 的 `Runner.reset(seed)` 和 `Runner.step(action)`。每个 `Runner` 拥有自己的 Java 进程，同一进程顺序运行不同回合。

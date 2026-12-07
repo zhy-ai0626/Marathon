@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 NAME="YCOM"
-VERSION="2.0.0"
+VERSION="2.1.0"
 MAIN_JAR="YCOM-${VERSION}.jar"
 
 if ! command -v jpackage >/dev/null 2>&1; then

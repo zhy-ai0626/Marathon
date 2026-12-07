@@ -9,7 +9,7 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
 $Name = "YCOM"
-$Version = "2.0.0"
+$Version = "2.1.0"
 $MainJar = "YCOM-$Version.jar"
 
 if (-not (Get-Command jpackage -ErrorAction SilentlyContinue)) {

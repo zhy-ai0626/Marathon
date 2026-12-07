@@ -6,7 +6,7 @@ public class Config {
     // 逻辑屏幕高度，用于统一缩放比例和UI布局
     public static final double LOGICAL_HEIGHT = 1080.0;
     // 当前游戏版本号，用于启动日志与调试信息面板
-    public static final String GAME_VERSION = "2.0.0";
+    public static final String GAME_VERSION = "2.1.0";
 
     // 固定时间步长（秒），目前为1/60秒，即60帧每秒，保证物理和逻辑更新的稳定性
     public static final double FIXED_TIMESTEP_SECONDS = 1.0 / 60.0;

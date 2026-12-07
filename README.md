@@ -9,8 +9,8 @@
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
 ![JavaFX](https://img.shields.io/badge/JavaFX-23-007396)
 ![Maven](https://img.shields.io/badge/build-Maven-C71A36?logo=apachemaven&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-227%20JUnit%205-25A162?logo=junit5&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.0.0-blue)
+![Tests](https://img.shields.io/badge/tests-265%20JUnit%205-25A162?logo=junit5&logoColor=white)
+![Version](https://img.shields.io/badge/version-2.1.0-blue)
 
 <img src="screenshots/screenshot_gameplay.png" alt="Gameplay" width="720">
 
@@ -35,6 +35,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes and [docs/v2/ARCHITECTURE.md]
 | Modes | **Endless** (default, no finish line, escalating speed & difficulty, biome rotation every 800 m, procedural + handcrafted layouts), **Target Run** (win at 10,000 points), **Daily Challenge** (one fixed seed per UTC day — everyone runs the same track) |
 | Missions & combo | 3 random missions per run pay bonus coins; near-misses, coin streaks and boosted smashes build a flow multiplier that resets on a hit |
 | Replay & ghost | Every run records its seed and inputs — watch your best run or race its translucent ghost |
+| Built-in AI (`v2.1.0`) | Pure-Java zero-dependency **Endless V3.5 Dueling DQN** (`com.ycom.ai`): click **AI 观战** (Watch AI) on the main menu for live autopilot runs (isolated from your profile/leaderboards) or **挑战 AI 影子** (Race AI Ghost) to race a pre-simulated AI run on the same seed; see [docs/AI_SHOWCASE.md](docs/AI_SHOWCASE.md) |
 | Progression | Accounts; coins, capsules, high scores and skins persist; shop sells capsules, 5 skins and head starts |
 | Revive | Spend a capsule or coins (escalating cost) to continue with brief invincibility |
 | Leaderboard | Dual-tab top 10 across local accounts (**Endless** score / distance / survival time and **Target Run**), visible before login |
@@ -61,7 +62,7 @@ cd Marathon
 ### Tests
 
 ```bash
-./mvnw test                # 227 JUnit 5 unit tests
+./mvnw test                # 265 JUnit 5 unit tests
 ./mvnw test -Pstress       # 100,000-seed track reachability stress suite
 ./mvnw verify              # tests + JaCoCo coverage report (target/site/jacoco)
 ```

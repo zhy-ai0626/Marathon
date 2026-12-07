@@ -9,8 +9,8 @@
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
 ![JavaFX](https://img.shields.io/badge/JavaFX-23-007396)
 ![Maven](https://img.shields.io/badge/build-Maven-C71A36?logo=apachemaven&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-227%20JUnit%205-25A162?logo=junit5&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.0.0-blue)
+![Tests](https://img.shields.io/badge/tests-265%20JUnit%205-25A162?logo=junit5&logoColor=white)
+![Version](https://img.shields.io/badge/version-2.1.0-blue)
 
 <img src="screenshots/screenshot_gameplay.png" alt="游戏画面" width="720">
 
@@ -35,6 +35,7 @@
 | 游戏模式 | **无尽模式**（默认，不设终点，速度与难度持续攀升，每 800 米切换地图，手绘场景与程序化障碍混排）、**目标赛**（10,000 分获胜）、**每日挑战**（每个 UTC 日一个固定种子，所有人跑同一条赛道） |
 | 任务与连击 | 每局随机 3 个任务，完成奖励金币；擦身而过、连续吃金币、冲刺撞障碍会积累连击倍率，被撞即清零 |
 | 回放与幽灵 | 每局记录种子和输入，可回放最佳一局，或和它的半透明“幽灵”同场竞速 |
+| 内置 AI 对战 (`v2.1.0`) | 纯 Java 零外部依赖的 **Endless V3.5 Dueling DQN**（`com.ycom.ai`）：主菜单点击 **「AI 观战」** 实时观看 AI 托管奔跑（严格隔离个人战绩与排行榜），或点击 **「挑战 AI 影子」** 在同一种子与 AI 影子同场竞速；详细指标见 [docs/AI_SHOWCASE.md](docs/AI_SHOWCASE.md) |
 | 成长系统 | 账号注册登录；金币、复活胶囊、最高分、皮肤持久保存；商店购买胶囊、5 款皮肤、开局加速 |
 | 复活 | 死亡后消耗胶囊或金币（价格递增）继续，附带短暂无敌 |
 | 排行榜 | 汇总本机所有账号的**无尽榜**（最高分 / 最远距离 / 最长存活）与**目标赛榜**前 10 名，未登录也能查看 |
@@ -61,7 +62,7 @@ cd Marathon
 ### 测试
 
 ```bash
-./mvnw test                # 227 个 JUnit 5 单元测试
+./mvnw test                # 265 个 JUnit 5 单元测试
 ./mvnw test -Pstress       # 10 万个种子的赛道可达性压力测试
 ./mvnw verify              # 测试 + JaCoCo 覆盖率报告（target/site/jacoco）
 ```
