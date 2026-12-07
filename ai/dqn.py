@@ -42,6 +42,8 @@ RIGHT_LANE_FEATURE = 3
 Y_NORM_FEATURE = 6
 VEL_Y_NORM_FEATURE = 7
 FLOOR_Y_NORM_FEATURE = 8
+ON_ELEVATED_FEATURE = 12
+ROOF_CLEARANCE_HEIGHT_M = 0.15
 DISCOUNT = 0.99
 BATCH_SIZE = 64
 REPLAY_SIZE = 50_000
@@ -273,7 +275,8 @@ def mask_edge_values(values, states):
     return values.masked_fill(blocked, -torch.inf)
 
 
-def mask_valid_actions(values, states, *, mask_edge_actions=True, mask_airborne=False):
+def mask_valid_actions(values, states, *, mask_edge_actions=True, mask_airborne=False,
+                       mask_roof_sidestep=False):
     blocked = torch.zeros_like(values, dtype=torch.bool)
     if mask_edge_actions:
         blocked[..., LEFT] = states[..., LEFT_LANE_FEATURE].bool()
@@ -284,11 +287,18 @@ def mask_valid_actions(values, states, *, mask_edge_actions=True, mask_airborne=
         airborne_unbufferable = (vy > 0.1) | (height_above_floor > 1.2)
         blocked[..., JUMP] = airborne_unbufferable
         blocked[..., SLIDE] = airborne_unbufferable
+    if mask_roof_sidestep and states.shape[-1] >= ENDLESS_V3_INPUT_SIZE:
+        on_elevated = states[..., ON_ELEVATED_FEATURE] > 0.5
+        height_above_floor = (states[..., Y_NORM_FEATURE] - states[..., FLOOR_Y_NORM_FEATURE]) * 3.3
+        lock_lateral = on_elevated & (height_above_floor <= ROOF_CLEARANCE_HEIGHT_M)
+        blocked[..., LEFT] = blocked[..., LEFT] | lock_lateral
+        blocked[..., RIGHT] = blocked[..., RIGHT] | lock_lateral
     return values.masked_fill(blocked, -torch.inf)
 
 
 def greedy_policy(network, mask_edge_actions=False, course="LANE_BLOCKS", *, pickups=False,
-                  obs_version=None, mask_airborne=False, ticks_per_action=6, device="cpu"):
+                  obs_version=None, mask_airborne=False, mask_roof_sidestep=False,
+                  ticks_per_action=6, device="cpu"):
     network.eval()
     resolved_obs = (
         int(obs_version) if obs_version is not None
@@ -311,11 +321,12 @@ def greedy_policy(network, mask_edge_actions=False, course="LANE_BLOCKS", *, pic
             vec = encode_observation(observation, course, pickups=use_pickups)
         state = torch.from_numpy(vec).to(device)
         values = network(state.unsqueeze(0)).squeeze(0)
-        if mask_edge_actions or mask_airborne:
+        if mask_edge_actions or mask_airborne or mask_roof_sidestep:
             values = mask_valid_actions(
                 values, state,
                 mask_edge_actions=mask_edge_actions,
                 mask_airborne=mask_airborne,
+                mask_roof_sidestep=mask_roof_sidestep,
             )
         action = int(values.argmax().item())
         prev_action = action
@@ -329,7 +340,7 @@ def greedy_policy(network, mask_edge_actions=False, course="LANE_BLOCKS", *, pic
     return choose
 
 
-def load_policy(model_path):
+def load_policy(model_path, *, mask_roof_sidestep=None):
     """Load a portable checkpoint and return a greedy observation-to-action policy."""
     torch.set_num_threads(1)
     checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
@@ -346,6 +357,10 @@ def load_policy(model_path):
     architecture = checkpoint.get("architecture", "dueling" if course == "ENDLESS_V3" else "mlp")
     network = make_network(course, architecture=architecture)
     network.load_state_dict(checkpoint["model_state"])
+    effective_roof_mask = (
+        bool(checkpoint.get("mask_roof_sidestep", False))
+        if mask_roof_sidestep is None else bool(mask_roof_sidestep)
+    )
     return greedy_policy(
         network,
         checkpoint.get("mask_edge_actions", False),
@@ -353,6 +368,7 @@ def load_policy(model_path):
         pickups=use_pickups,
         obs_version=obs_version,
         mask_airborne=bool(checkpoint.get("mask_airborne", False)),
+        mask_roof_sidestep=effective_roof_mask,
         ticks_per_action=int(checkpoint.get("ticks_per_action", 6)),
     )
 
@@ -421,7 +437,8 @@ class NStepReplayBuffer(ReplayBuffer):
         self._window.popleft()
 
 
-def optimize(online, target, optimizer, replay, mask_edge_actions=False, *, mask_airborne=False, device="cpu"):
+def optimize(online, target, optimizer, replay, mask_edge_actions=False, *,
+             mask_airborne=False, mask_roof_sidestep=False, device="cpu"):
     batch = replay.sample()
     if len(batch) == 5:
         states, actions, rewards, next_states, terminated = batch
@@ -439,11 +456,12 @@ def optimize(online, target, optimizer, replay, mask_edge_actions=False, *, mask
     with torch.no_grad():
         # Double DQN chooses with the current network and values with the target.
         next_online_values = online(next_states)
-        if mask_edge_actions or mask_airborne:
+        if mask_edge_actions or mask_airborne or mask_roof_sidestep:
             next_online_values = mask_valid_actions(
                 next_online_values, next_states,
                 mask_edge_actions=mask_edge_actions,
                 mask_airborne=mask_airborne,
+                mask_roof_sidestep=mask_roof_sidestep,
             )
         next_actions = next_online_values.argmax(dim=1, keepdim=True)
         next_values = target(next_states).gather(1, next_actions).squeeze(1)

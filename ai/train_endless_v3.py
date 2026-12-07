@@ -81,6 +81,7 @@ LANE_BLOCKS_SHARE = 0.02
 ENDLESS_TRAIN_SEEDS = (*range(81_000, 82_000), *range(84_000, 85_000))
 ENDLESS_VAL_SEEDS = range(85_000, 85_050)
 ENDLESS_SPEED_OFFSETS = (0, 0, 20, 45, 75, 110)
+EXTENDED_ENDLESS_SPEED_OFFSETS = (0, 0, 25, 55, 90, 130)
 MIXED_SPEED_OFFSETS = (0, 15, 30, 45, 60)
 ENDLESS_TRAIN_DURATION_SECONDS = 120
 ENDLESS_VAL_DURATION_SECONDS = 120
@@ -103,18 +104,19 @@ MAX_APM_GUARD = 150.0
 MAX_GREEDY_DEATH_RATE_GUARD = 0.08
 
 
-def valid_exploration_actions(observation):
+def valid_exploration_actions(observation, *, mask_roof_sidestep=False):
     lane = int(observation["lane"])
     ext = observation.get("extended") or {}
     y = float(observation.get("y", 0.0))
     vy = float(ext.get("velocityY", 0.0))
     floor_y = float(ext.get("floorY", 0.0))
     airborne_unbufferable = (vy > 0.1) or ((y - floor_y) > 1.2)
+    lock_lateral = mask_roof_sidestep and (floor_y > 0.05) and ((y - floor_y) <= 0.15)
     actions = []
     for a in range(MIXED_ACTION_COUNT):
-        if a == LEFT and lane == -1:
+        if a == LEFT and (lane == -1 or lock_lateral):
             continue
-        if a == RIGHT and lane == 1:
+        if a == RIGHT and (lane == 1 or lock_lateral):
             continue
         if airborne_unbufferable and a in (JUMP, SLIDE):
             continue
@@ -122,7 +124,8 @@ def valid_exploration_actions(observation):
     return tuple(actions)
 
 
-def compute_v3_reward(result, action, prev_lane, next_lane, prev_coins, prev_pickups, prev_revives):
+def compute_v3_reward(result, action, prev_lane, next_lane, prev_coins, prev_pickups, prev_revives,
+                      *, coin_reward=COIN_REWARD, item_bonus_scale=1.0):
     reward = float(result["reward"])
     if result["terminated"]:
         reward -= EXTRA_CRASH_PENALTY
@@ -138,13 +141,13 @@ def compute_v3_reward(result, action, prev_lane, next_lane, prev_coins, prev_pic
 
     cur_coins = int(result.get("runCoinsEarned", 0))
     delta_coins = max(0, cur_coins - prev_coins)
-    reward += COIN_REWARD * delta_coins
+    reward += coin_reward * delta_coins
 
     cur_pickups = result.get("pickups") or {}
     for kind, bonus in ITEM_PICKUP_BONUSES.items():
         delta = max(0, int(cur_pickups.get(kind, 0)) - int(prev_pickups.get(kind, 0)))
         if delta:
-            reward += bonus * delta
+            reward += (bonus * item_bonus_scale) * delta
     return reward, cur_coins, dict(cur_pickups), cur_revives
 
 
@@ -154,7 +157,8 @@ def soft_update(target: nn.Module, online: nn.Module, tau: float):
             tp.lerp_(op, tau)
 
 
-def make_curriculum(seed: int, ticks_per_action: int):
+def make_curriculum(seed: int, ticks_per_action: int, *, use_theme_kits: bool = False,
+                    speed_offsets=ENDLESS_SPEED_OFFSETS):
     course_rng = random.Random(seed ^ 0x4300)
     speed_rng = random.Random(seed ^ 0x5EED)
     seed_rng = {
@@ -169,7 +173,7 @@ def make_curriculum(seed: int, ticks_per_action: int):
         roll = course_rng.random()
         if roll < ENDLESS_SHARE:
             course = "ENDLESS"
-            offset = speed_rng.choice(ENDLESS_SPEED_OFFSETS)
+            offset = speed_rng.choice(speed_offsets)
             ep_seed = seed_rng["ENDLESS"].choice(ENDLESS_TRAIN_SEEDS)
             res = runner.reset(
                 ep_seed, "ENDLESS",
@@ -180,6 +184,7 @@ def make_curriculum(seed: int, ticks_per_action: int):
                 auto_capsule_revive=True,
                 extended_obs=True,
                 ticks_per_action=ticks_per_action,
+                use_theme_kits=use_theme_kits,
             )
         elif roll < ENDLESS_SHARE + MIXED_SHARE:
             course = "MIXED_ACTIONS"
@@ -334,7 +339,7 @@ def pretrain_dqfd(online: nn.Module, states_arr: np.ndarray, actions_arr: np.nda
         )
 
 
-def evaluate_val(runner, policy, ticks_per_action: int) -> dict:
+def evaluate_val(runner, policy, ticks_per_action: int, *, use_theme_kits: bool = False) -> dict:
     rows = []
     for seed in ENDLESS_VAL_SEEDS:
         recent = deque(maxlen=TRACE_WINDOW)
@@ -347,6 +352,7 @@ def evaluate_val(runner, policy, ticks_per_action: int) -> dict:
             auto_capsule_revive=True,
             extended_obs=True,
             ticks_per_action=ticks_per_action,
+            use_theme_kits=use_theme_kits,
             decision_trace=recent.append,
         )
         ticks = int(result["physicsTicks"])
@@ -412,7 +418,7 @@ def validation_rank(summary: dict) -> tuple:
 
 
 def save_checkpoint(path: Path, online: nn.Module, seed: int, step: int,
-                    ticks_per_action: int, val_summary: dict):
+                    ticks_per_action: int, val_summary: dict, *, mask_roof_sidestep: bool = False):
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
@@ -426,6 +432,7 @@ def save_checkpoint(path: Path, online: nn.Module, seed: int, step: int,
             "step": step,
             "mask_edge_actions": True,
             "mask_airborne": True,
+            "mask_roof_sidestep": bool(mask_roof_sidestep),
             "ticks_per_action": ticks_per_action,
             "gamma": GAMMA,
             "n_step": N_STEP,
@@ -437,7 +444,13 @@ def save_checkpoint(path: Path, online: nn.Module, seed: int, step: int,
 
 def train_v3(output: Path, steps: int, demo_steps: int, pretrain_epochs: int,
              seed: int, ticks_per_action: int,
-             validation_interval: int, first_validation_step: int, force: bool = False):
+             validation_interval: int, first_validation_step: int, force: bool = False,
+             *, initial_checkpoint: Path | None = None, use_theme_kits: bool = False,
+             mask_roof_sidestep: bool = False, extended_speed_offsets: bool = False,
+             coin_reward: float = COIN_REWARD, item_bonus_scale: float = 1.0,
+             lr_start: float = LR_START, lr_end: float = LR_END,
+             epsilon_start: float = EPSILON_START, epsilon_end: float = EPSILON_END,
+             replay_warmup: int | None = None):
     if output.exists():
         if not force:
             raise FileExistsError(f"Output directory already exists: {output}")
@@ -452,16 +465,25 @@ def train_v3(output: Path, steps: int, demo_steps: int, pretrain_epochs: int,
     explore_rng = random.Random(seed ^ 0x52A8)
 
     online = make_network("ENDLESS_V3", architecture="dueling")
+    if initial_checkpoint is not None:
+        ckpt = torch.load(initial_checkpoint, map_location="cpu", weights_only=True)
+        if ckpt.get("course") != "ENDLESS_V3" or tuple(ckpt.get("network_shape", ())) != network_shape("ENDLESS_V3"):
+            raise ValueError(f"Incompatible initial checkpoint for ENDLESS_V3: {initial_checkpoint}")
+        online.load_state_dict(ckpt["model_state"])
     target = make_network("ENDLESS_V3", architecture="dueling")
     replay = NStepReplayBuffer(seed, ENDLESS_V3_INPUT_SIZE, capacity=REPLAY_CAPACITY,
                                batch_size=BATCH_SIZE, n_step=N_STEP, gamma=GAMMA)
     policy = greedy_policy(
         online, mask_edge_actions=True, course="ENDLESS_V3",
         pickups=True, obs_version=OBS_VERSION_V3, mask_airborne=True,
+        mask_roof_sidestep=mask_roof_sidestep,
         ticks_per_action=ticks_per_action,
     )
 
-    reset_fn, starts = make_curriculum(seed, ticks_per_action)
+    speed_offsets = EXTENDED_ENDLESS_SPEED_OFFSETS if extended_speed_offsets else ENDLESS_SPEED_OFFSETS
+    reset_fn, starts = make_curriculum(
+        seed, ticks_per_action, use_theme_kits=use_theme_kits, speed_offsets=speed_offsets
+    )
     recent_losses = deque(maxlen=1_000)
     recent_distances = deque(maxlen=100)
     episodes = 0
@@ -480,15 +502,21 @@ def train_v3(output: Path, steps: int, demo_steps: int, pretrain_epochs: int,
 
         def run_validation(step: int, epsilon: float, lr_val: float):
             nonlocal best_rank, best_step, best_summary, writer
-            summary = evaluate_val(validator, policy, ticks_per_action)
+            summary = evaluate_val(validator, policy, ticks_per_action, use_theme_kits=use_theme_kits)
             rank = validation_rank(summary)
             improved = best_rank is None or rank > best_rank
-            save_checkpoint(ckpt_dir / f"step-{step}.pt", online, seed, step, ticks_per_action, summary)
+            save_checkpoint(
+                ckpt_dir / f"step-{step}.pt", online, seed, step, ticks_per_action, summary,
+                mask_roof_sidestep=mask_roof_sidestep,
+            )
             if improved:
                 best_rank = rank
                 best_step = step
                 best_summary = summary
-                save_checkpoint(output / "model.pt", online, seed, step, ticks_per_action, summary)
+                save_checkpoint(
+                    output / "model.pt", online, seed, step, ticks_per_action, summary,
+                    mask_roof_sidestep=mask_roof_sidestep,
+                )
             row = {
                 "step": step,
                 "episodes": episodes,
@@ -523,13 +551,20 @@ def train_v3(output: Path, steps: int, demo_steps: int, pretrain_epochs: int,
             pretrain_dqfd(online, states_arr, actions_arr, returns_arr, pretrain_epochs, seed)
         target.load_state_dict(online.state_dict())
         target.eval()
-        run_validation(0, EPSILON_START, PRETRAIN_LR)
+        run_validation(0, epsilon_start, PRETRAIN_LR if demo_steps > 0 else lr_start)
 
         # Stage 2: Pure Dueling N-step DDQN RL fine-tuning
-        optimizer = torch.optim.Adam(online.parameters(), lr=LR_START)
-        total_updates = max(1, steps // UPDATE_INTERVAL)
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_updates, eta_min=LR_END)
-        warmup_needed = 0 if replay.count >= BATCH_SIZE else 2_000
+        optimizer = torch.optim.Adam(online.parameters(), lr=lr_start)
+        if replay_warmup is not None:
+            warmup_needed = int(replay_warmup)
+        elif initial_checkpoint is not None and demo_steps == 0:
+            warmup_needed = 20_000
+        elif replay.count >= BATCH_SIZE:
+            warmup_needed = 0
+        else:
+            warmup_needed = 2_000
+        total_updates = max(1, max(0, steps - warmup_needed) // UPDATE_INTERVAL)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_updates, eta_min=lr_end)
 
         res = reset_fn(runner)
         obs = res["observation"]
@@ -541,14 +576,19 @@ def train_v3(output: Path, steps: int, demo_steps: int, pretrain_epochs: int,
         decay_steps = max(1, int(steps * EPSILON_DECAY_FRACTION))
 
         for step in range(1, steps + 1):
-            epsilon = EPSILON_START - (EPSILON_START - EPSILON_END) * min(1.0, (step - 1) / decay_steps)
+            epsilon = epsilon_start - (epsilon_start - epsilon_end) * min(1.0, (step - 1) / decay_steps)
+            if initial_checkpoint is not None and step < warmup_needed:
+                epsilon = min(epsilon, 0.02)
             if explore_rng.random() < epsilon:
-                action = explore_rng.choice(valid_exploration_actions(obs))
+                action = explore_rng.choice(valid_exploration_actions(obs, mask_roof_sidestep=mask_roof_sidestep))
             else:
                 with torch.inference_mode():
                     st = torch.from_numpy(state)
                     vals = online(st.unsqueeze(0)).squeeze(0)
-                    vals = mask_valid_actions(vals, st, mask_edge_actions=True, mask_airborne=True)
+                    vals = mask_valid_actions(
+                        vals, st, mask_edge_actions=True, mask_airborne=True,
+                        mask_roof_sidestep=mask_roof_sidestep,
+                    )
                     action = int(vals.argmax().item())
 
             next_res = runner.step(action)
@@ -558,13 +598,15 @@ def train_v3(output: Path, steps: int, demo_steps: int, pretrain_epochs: int,
             reward, prev_coins, prev_pickups, prev_revives = compute_v3_reward(
                 next_res, action, obs["lane"], next_obs["lane"],
                 prev_coins, prev_pickups, prev_revives,
+                coin_reward=coin_reward, item_bonus_scale=item_bonus_scale,
             )
             replay.add_step(state, action, reward, next_state, next_res["terminated"], done)
 
             if step >= warmup_needed and step % UPDATE_INTERVAL == 0:
                 loss = optimize(
                     online, target, optimizer, replay,
-                    mask_edge_actions=True, mask_airborne=True, device="cpu",
+                    mask_edge_actions=True, mask_airborne=True,
+                    mask_roof_sidestep=mask_roof_sidestep, device="cpu",
                 )
                 recent_losses.append(loss)
                 scheduler.step()
@@ -592,8 +634,18 @@ def train_v3(output: Path, steps: int, demo_steps: int, pretrain_epochs: int,
         "pretrain_epochs": pretrain_epochs,
         "seed": seed,
         "ticks_per_action": ticks_per_action,
+        "initial_checkpoint": str(initial_checkpoint) if initial_checkpoint is not None else None,
+        "use_theme_kits": use_theme_kits,
+        "mask_roof_sidestep": mask_roof_sidestep,
+        "extended_speed_offsets": extended_speed_offsets,
+        "speed_offsets": list(speed_offsets),
+        "replay_warmup": warmup_needed,
         "gamma": GAMMA,
         "n_step": N_STEP,
+        "lr_start": lr_start,
+        "lr_end": lr_end,
+        "epsilon_start": epsilon_start,
+        "epsilon_end": epsilon_end,
         "elapsed_seconds": round(time.monotonic() - t_start, 2),
         "selected_step": best_step,
         "best_validation": best_summary,
@@ -604,8 +656,9 @@ def train_v3(output: Path, steps: int, demo_steps: int, pretrain_epochs: int,
             "lane_change_cost": LANE_CHANGE_COST,
             "jump_cost": JUMP_COST,
             "slide_cost": SLIDE_COST,
-            "coin_reward": COIN_REWARD,
-            "item_bonuses": ITEM_PICKUP_BONUSES,
+            "coin_reward": coin_reward,
+            "item_bonus_scale": item_bonus_scale,
+            "item_bonuses": {k: round(v * item_bonus_scale, 4) for k, v in ITEM_PICKUP_BONUSES.items()},
         },
     }
     (output / "curriculum.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
@@ -622,12 +675,34 @@ def main():
     parser.add_argument("--ticks-per-action", type=int, default=DEFAULT_TICKS_PER_ACTION)
     parser.add_argument("--validation-interval", type=int, default=VALIDATION_INTERVAL)
     parser.add_argument("--first-validation-step", type=int, default=FIRST_VALIDATION_STEP)
+    parser.add_argument("--initial-checkpoint", type=Path, default=None)
+    parser.add_argument("--use-theme-kits", action="store_true")
+    parser.add_argument("--mask-roof-sidestep", action="store_true")
+    parser.add_argument("--extended-speed-offsets", action="store_true")
+    parser.add_argument("--coin-reward", type=float, default=COIN_REWARD)
+    parser.add_argument("--item-bonus-scale", type=float, default=1.0)
+    parser.add_argument("--lr-start", type=float, default=LR_START)
+    parser.add_argument("--lr-end", type=float, default=LR_END)
+    parser.add_argument("--epsilon-start", type=float, default=EPSILON_START)
+    parser.add_argument("--epsilon-end", type=float, default=EPSILON_END)
+    parser.add_argument("--replay-warmup", type=int, default=None)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
     train_v3(
         args.output, args.steps, args.demo_steps, args.pretrain_epochs,
         args.seed, args.ticks_per_action,
         args.validation_interval, args.first_validation_step, force=args.force,
+        initial_checkpoint=args.initial_checkpoint,
+        use_theme_kits=args.use_theme_kits,
+        mask_roof_sidestep=args.mask_roof_sidestep,
+        extended_speed_offsets=args.extended_speed_offsets,
+        coin_reward=args.coin_reward,
+        item_bonus_scale=args.item_bonus_scale,
+        lr_start=args.lr_start,
+        lr_end=args.lr_end,
+        epsilon_start=args.epsilon_start,
+        epsilon_end=args.epsilon_end,
+        replay_warmup=args.replay_warmup,
     )
 
 

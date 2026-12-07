@@ -595,7 +595,8 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
              include_rule: bool = True, include_greedy_rule: bool = False,
              include_v3_rule: bool = False,
              pickup_obs: bool = True, auto_capsule_revive: bool = False,
-             use_theme_kits: bool = False, obstacle_kit: str | None = None) -> dict:
+             use_theme_kits: bool = False, obstacle_kit: str | None = None,
+             mask_roof_sidestep: bool | None = None) -> dict:
     if output.exists():
         if not force:
             raise FileExistsError(f"Output directory already exists: {output}")
@@ -613,7 +614,10 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
         _v3_rule.extended_obs = True
         _v3_rule.ticks_per_action = 3
         policies["v3_rule"] = _v3_rule
-    policies.update({name: load_policy(path) for name, path in checkpoints.items()})
+    policies.update({
+        name: load_policy(path, mask_roof_sidestep=mask_roof_sidestep)
+        for name, path in checkpoints.items()
+    })
     policy_order = list(policies.keys())
 
     replays_dir = output / "replays"
@@ -628,6 +632,7 @@ def evaluate(output: Path, seed_start: int, episodes: int, duration_seconds: int
         "auto_capsule_revive": auto_capsule_revive,
         "use_theme_kits": use_theme_kits,
         "obstacle_kit": obstacle_kit,
+        "mask_roof_sidestep": mask_roof_sidestep,
         "policies": policy_order,
         "checkpoints": records,
     }
@@ -895,6 +900,7 @@ def main():
     parser.add_argument("--auto-capsule-revive", action="store_true")
     parser.add_argument("--use-theme-kits", action="store_true")
     parser.add_argument("--obstacle-kit", default=None)
+    parser.add_argument("--mask-roof-sidestep", action="store_true")
     parser.add_argument("--no-pickup-obs", action="store_true")
     parser.add_argument("--extra-model", action="append", default=[], metavar="NAME=PATH")
     parser.add_argument("--force", action="store_true")
@@ -925,6 +931,7 @@ def main():
         auto_capsule_revive=args.auto_capsule_revive,
         use_theme_kits=args.use_theme_kits,
         obstacle_kit=args.obstacle_kit,
+        mask_roof_sidestep=True if args.mask_roof_sidestep else None,
     )
 
 

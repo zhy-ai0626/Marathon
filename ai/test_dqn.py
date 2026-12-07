@@ -277,3 +277,58 @@ class DqnTest(unittest.TestCase):
         self.assertEqual(coins, 2)
         self.assertEqual(pickups["MAGNET"], 1)
         self.assertEqual(revives, 0)
+
+        # Roof-safe exploration action filtering & scaled coin/item bonuses for V3.5
+        obs_roof = {"lane": 0, "y": 3.0, "extended": {"velocityY": 0.0, "floorY": 3.0}}
+        self.assertEqual(
+            tv3.valid_exploration_actions(obs_roof, mask_roof_sidestep=True),
+            (runner.KEEP, dqn.JUMP, dqn.SLIDE),
+        )
+        r_v35, _, _, _ = tv3.compute_v3_reward(
+            res_crash, dqn.JUMP, 0, 1, 0, {}, 0, coin_reward=0.01, item_bonus_scale=0.45
+        )
+        # 0.5 - 5.0 - 0.04 - 0.03 + 0.02 + 0.35*0.45 = -4.3925
+        self.assertAlmostEqual(r_v35, -4.3925, places=5)
+
+    def test_roof_sidestep_mask_blocks_lateral_on_roof_unless_airborne_above_roof(self):
+        base_obs = {
+            "x": 0.0, "lane": 0, "speed": 30.0, "y": 3.0, "sliding": False,
+            "obstacleDistances": [60.0, 8.0, 60.0],
+            "obstacleTypes": ["NONE", "LANE_BLOCK", "NONE"],
+            "extended": {
+                "obstacleTailDistances": [0.0, 10.0, 0.0],
+                "secondObstacleDistances": [60.0, 60.0, 60.0],
+                "secondObstacleTypes": ["NONE", "NONE", "NONE"],
+                "velocityY": 0.0,
+                "slideRemaining": 0.0,
+                "floorY": 3.0,
+            },
+        }
+        values = torch.tensor([[1.0, 9.0, 8.0, 5.0, 4.0]])
+
+        # Elevated (floorY == 3.0, y == 3.0) even with close LANE_BLOCK -> LEFT/RIGHT masked, JUMP wins.
+        vec_safe = torch.from_numpy(dqn.encode_observation_v3(base_obs)).unsqueeze(0)
+        masked_safe = dqn.mask_valid_actions(
+            values, vec_safe, mask_edge_actions=True, mask_airborne=True, mask_roof_sidestep=True
+        )
+        self.assertEqual(int(masked_safe.argmax(dim=1).item()), dqn.JUMP)
+
+        # Jumped cleanly above container roof (floorY == 3.0, y == 3.5 -> clearance > 0.15 m) -> LEFT/RIGHT unmasked.
+        obs_jumped = {**base_obs, "y": 3.5}
+        vec_jumped = torch.from_numpy(dqn.encode_observation_v3(obs_jumped)).unsqueeze(0)
+        masked_jumped = dqn.mask_valid_actions(
+            values, vec_jumped, mask_edge_actions=True, mask_airborne=True, mask_roof_sidestep=True
+        )
+        self.assertEqual(int(masked_jumped.argmax(dim=1).item()), dqn.LEFT)
+
+        # Grounded (floorY == 0.0, y == 0.0) -> LEFT/RIGHT unmasked.
+        obs_ground = {
+            **base_obs,
+            "y": 0.0,
+            "extended": {**base_obs["extended"], "floorY": 0.0},
+        }
+        vec_ground = torch.from_numpy(dqn.encode_observation_v3(obs_ground)).unsqueeze(0)
+        masked_ground = dqn.mask_valid_actions(
+            values, vec_ground, mask_edge_actions=True, mask_airborne=True, mask_roof_sidestep=True
+        )
+        self.assertEqual(int(masked_ground.argmax(dim=1).item()), dqn.LEFT)
