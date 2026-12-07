@@ -1,16 +1,11 @@
 package com.ycom.training;
 
 import com.ycom.account.PlayerSkin;
+import com.ycom.ai.EndlessV3Observer;
 import com.ycom.core.Config;
 import com.ycom.core.GameMode;
 import com.ycom.core.TimeManager;
-import com.ycom.entity.GameObject;
-import com.ycom.entity.MovingObstacle;
-import com.ycom.entity.Obstacle;
 import com.ycom.entity.Player;
-import com.ycom.entity.RollingObstacle;
-import com.ycom.entity.SwingingObstacle;
-import com.ycom.entity.VerticalGateObstacle;
 import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayRecorder;
 import com.ycom.settings.GameAction;
@@ -375,238 +370,24 @@ public final class TrainingRun {
                 }
                 int laneIndex = obstacle.lane - Config.MIN_LANE;
                 double tailDist = Math.max(0.0, obstacle.relZ + hd - playerRear);
-                recordLaneObstacle(laneIndex, distance, tailDist, obstacle.type.name(),
-                        distances, types, tailDistances, secondDistances, secondTypes);
+                EndlessV3Observer.recordLaneObstacle(laneIndex, distance, tailDist, obstacle.type.name(),
+                        fiveActions, extendedObs, distances, types, tailDistances, secondDistances, secondTypes);
             }
-        } else {
-            observeLiveWorld(player, playerFront, playerRear, distances, types,
-                    tailDistances, secondDistances, secondTypes);
+            PickupObservation pickups = pickupObs
+                    ? EndlessV3Observer.observePickups(session, playerFront, playerRear) : null;
+            ExtendedObservation extended = extendedObs
+                    ? new ExtendedObservation(
+                            List.copyOf(tailDistances),
+                            List.copyOf(secondDistances),
+                            List.copyOf(secondTypes),
+                            player.velocityY(),
+                            player.slideRemainingSeconds(),
+                            player.floorY())
+                    : null;
+            return new Observation(player.getX(), player.lane(), Config.BASE_SPEED * TimeManager.getWorldRate(),
+                    List.copyOf(distances), player.getY(), player.isSliding(), List.copyOf(types), pickups, extended);
         }
-        PickupObservation pickups = pickupObs ? observePickups(player, playerFront, playerRear) : null;
-        ExtendedObservation extended = extendedObs
-                ? new ExtendedObservation(
-                        List.copyOf(tailDistances),
-                        List.copyOf(secondDistances),
-                        List.copyOf(secondTypes),
-                        player.velocityY(),
-                        player.slideRemainingSeconds(),
-                        player.floorY())
-                : null;
-        return new Observation(player.getX(), player.lane(), Config.BASE_SPEED * TimeManager.getWorldRate(),
-                List.copyOf(distances), player.getY(), player.isSliding(), List.copyOf(types), pickups, extended);
-    }
-
-    private void recordLaneObstacle(int laneIndex, double distance, double tailDistance, String typeName,
-                                    List<Double> distances, List<String> types,
-                                    List<Double> tailDistances, List<Double> secondDistances, List<String> secondTypes) {
-        double firstDist = distances.get(laneIndex);
-        if (distance < firstDist) {
-            if (extendedObs) {
-                secondDistances.set(laneIndex, firstDist);
-                secondTypes.set(laneIndex, firstDist < OBSERVATION_RANGE_METERS && fiveActions
-                        ? types.get(laneIndex) : "NONE");
-                tailDistances.set(laneIndex, tailDistance);
-            }
-            distances.set(laneIndex, distance);
-            if (fiveActions) {
-                types.set(laneIndex, typeName);
-            }
-        } else if (extendedObs && distance < secondDistances.get(laneIndex)) {
-            secondDistances.set(laneIndex, distance);
-            secondTypes.set(laneIndex, typeName);
-        }
-    }
-
-    private PickupObservation observePickups(Player player, double playerFront, double playerRear) {
-        List<Double> coinDistances = new ArrayList<>(List.of(
-                OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS));
-        List<Integer> coinCounts30m = new ArrayList<>(List.of(0, 0, 0));
-        List<Boolean> coinHigh = new ArrayList<>(List.of(false, false, false));
-        List<Double> itemDistances = new ArrayList<>(List.of(
-                OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS, OBSERVATION_RANGE_METERS));
-        List<String> itemTypes = new ArrayList<>(List.of("NONE", "NONE", "NONE"));
-
-        for (GameObject obj : session.worldObjects()) {
-            if (!obj.isActive()) {
-                continue;
-            }
-            GameObject.ObjectKind kind = obj.kind();
-            if (kind == GameObject.ObjectKind.PLAYER || kind == GameObject.ObjectKind.OBSTACLE) {
-                continue;
-            }
-            double halfDepth = obj.getDepth() / 2.0;
-            if (obj.getZ() + halfDepth <= playerRear) {
-                continue;
-            }
-            double distance = Math.max(0.0, obj.getZ() - halfDepth - playerFront);
-            if (distance >= OBSERVATION_RANGE_METERS) {
-                continue;
-            }
-            int lane = Math.max(Config.MIN_LANE, Math.min(Config.MAX_LANE,
-                    (int) Math.round(obj.getX() / Config.LANE_WIDTH)));
-            int laneIndex = lane - Config.MIN_LANE;
-            if (kind == GameObject.ObjectKind.COIN) {
-                if (distance <= COIN_COUNT_WINDOW_METERS) {
-                    coinCounts30m.set(laneIndex, coinCounts30m.get(laneIndex) + 1);
-                }
-                if (distance < coinDistances.get(laneIndex)) {
-                    coinDistances.set(laneIndex, distance);
-                    coinHigh.set(laneIndex, obj.getY() >= Config.PLAYER_STANDING_HEIGHT);
-                }
-            } else {
-                if (distance < itemDistances.get(laneIndex)) {
-                    itemDistances.set(laneIndex, distance);
-                    itemTypes.set(laneIndex, kind.name());
-                }
-            }
-        }
-
-        double magnetRemaining = session.effectRemainingSeconds("magnet");
-        double boostRemaining = session.effectRemainingSeconds("boost");
-        double multiplierRemaining = session.effectRemainingSeconds("score_multiplier");
-        double baseSpeed = Config.BASE_SPEED * TimeManager.getDifficultyTimeScale();
-        return new PickupObservation(
-                List.copyOf(coinDistances),
-                List.copyOf(coinCounts30m),
-                List.copyOf(coinHigh),
-                List.copyOf(itemDistances),
-                List.copyOf(itemTypes),
-                magnetRemaining,
-                boostRemaining,
-                multiplierRemaining,
-                baseSpeed,
-                session.capsules());
-    }
-
-    private void observeLiveWorld(Player player, double playerFront, double playerRear,
-                                  List<Double> distances, List<String> types,
-                                  List<Double> tailDistances, List<Double> secondDistances, List<String> secondTypes) {
-        for (GameObject obj : session.worldObjects()) {
-            if (!obj.isActive() || !(obj instanceof Obstacle obs)) {
-                continue;
-            }
-            Obstacle.AvoidMethod method = obs.avoidMethod();
-            if (method == Obstacle.AvoidMethod.RAMP) {
-                continue;
-            }
-            if (method == Obstacle.AvoidMethod.CONTAINER && isContainerPassable(obs, player, playerFront)) {
-                continue;
-            }
-            double halfDepth = obs.getDepth() / 2.0;
-            if (obs.getZ() + halfDepth <= playerRear) {
-                continue;
-            }
-            double distance = Math.max(0.0, obs.getZ() - halfDepth - playerFront);
-            if (distance >= OBSERVATION_RANGE_METERS) {
-                continue;
-            }
-            double tailDistance = Math.max(0.0, obs.getZ() + halfDepth - playerRear);
-            String mappedType = switch (method) {
-                case JUMP -> "JUMP_OBSTACLE";
-                case SLIDE -> "SLIDE_OBSTACLE";
-                case CHANGE_LANE, CONTAINER -> "LANE_BLOCK";
-                case RAMP -> "NONE";
-            };
-            if (obs instanceof MovingObstacle moving) {
-                recordSweepingObstacle(moving, playerFront, playerRear, distance, tailDistance, mappedType,
-                        moving::predictXAfterWorldTime, distances, types, tailDistances, secondDistances, secondTypes);
-                continue;
-            }
-            if (obs instanceof SwingingObstacle swinging) {
-                recordSweepingObstacle(swinging, playerFront, playerRear, distance, tailDistance, mappedType,
-                        swinging::xAfter, distances, types, tailDistances, secondDistances, secondTypes);
-                continue;
-            }
-            if (obs instanceof VerticalGateObstacle gate) {
-                double enterWorldT = Math.max(0.0, (gate.getZ() - halfDepth - playerFront) / Config.BASE_SPEED);
-                double exitWorldT = Math.max(enterWorldT, (gate.getZ() + halfDepth - playerRear) / Config.BASE_SPEED);
-                boolean blocksWindow = false;
-                int samples = 5;
-                for (int s = 0; s <= samples; s++) {
-                    double dt = enterWorldT + (exitWorldT - enterWorldT) * s / samples;
-                    if (gate.willBlockAfter(dt)) {
-                        blocksWindow = true;
-                        break;
-                    }
-                }
-                if (!blocksWindow) {
-                    continue;
-                }
-            }
-            double obsDistance = distance;
-            double obsTailDistance = tailDistance;
-            if (obs instanceof RollingObstacle) {
-                double scale = Config.BASE_SPEED / (Config.BASE_SPEED + RollingObstacle.ROLL_SPEED);
-                obsDistance = distance * scale;
-                obsTailDistance = tailDistance * scale;
-            }
-            double laneTolerance = Math.max(Config.LANE_WIDTH / 2.0, (obs.getWidth() + Config.PLAYER_WIDTH) / 2.0);
-            for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
-                if (Math.abs(obs.getX() - lane * Config.LANE_WIDTH) <= laneTolerance) {
-                    recordLaneObstacle(lane - Config.MIN_LANE, obsDistance, obsTailDistance, mappedType,
-                            distances, types, tailDistances, secondDistances, secondTypes);
-                }
-            }
-        }
-    }
-
-    private void recordSweepingObstacle(Obstacle obs, double playerFront, double playerRear,
-                                        double distance, double tailDistance, String mappedType,
-                                        java.util.function.DoubleUnaryOperator xPredictor,
-                                        List<Double> distances, List<String> types,
-                                        List<Double> tailDistances, List<Double> secondDistances, List<String> secondTypes) {
-        double halfDepth = obs.getDepth() / 2.0;
-        double enterWorldT = Math.max(0.0, (obs.getZ() - halfDepth - playerFront) / Config.BASE_SPEED);
-        double exitWorldT = Math.max(enterWorldT, (obs.getZ() + halfDepth - playerRear) / Config.BASE_SPEED);
-        double minX = Double.POSITIVE_INFINITY;
-        double maxX = Double.NEGATIVE_INFINITY;
-        int samples = 5;
-        for (int s = 0; s <= samples; s++) {
-            double dt = enterWorldT + (exitWorldT - enterWorldT) * s / samples;
-            double px = xPredictor.applyAsDouble(dt);
-            minX = Math.min(minX, px);
-            maxX = Math.max(maxX, px);
-        }
-        double hitHalfWidth = (obs.getWidth() + Config.PLAYER_WIDTH) / 2.0 + 0.15;
-        for (int lane = Config.MIN_LANE; lane <= Config.MAX_LANE; lane++) {
-            double laneX = lane * Config.LANE_WIDTH;
-            if (laneX >= minX - hitHalfWidth && laneX <= maxX + hitHalfWidth) {
-                recordLaneObstacle(lane - Config.MIN_LANE, distance, tailDistance, mappedType,
-                        distances, types, tailDistances, secondDistances, secondTypes);
-            }
-        }
-    }
-
-    private boolean isContainerPassable(Obstacle container, Player player, double playerFront) {
-        double containerFront = container.getZ() - container.getDepth() / 2.0;
-        boolean aligned = Math.abs(player.getX() - container.getX()) <= container.getWidth() / 2.0;
-        // Already climbing the paired ramp or riding the container roof in this lane.
-        if (aligned && player.floorY() > 0.0
-                && containerFront - playerFront <= Config.RAMP_DEPTH + 0.5) {
-            return true;
-        }
-        Obstacle ramp = findPairedRamp(container);
-        if (ramp == null) {
-            return false;
-        }
-        // Aligned players can ride the ramp smoothly across [containerFront - 1.0, containerFront);
-        // adjacent-lane players must switch before passing the ramp midpoint.
-        return aligned ? playerFront < containerFront : playerFront < ramp.getZ();
-    }
-
-    private Obstacle findPairedRamp(Obstacle container) {
-        for (GameObject obj : session.worldObjects()) {
-            if (!obj.isActive() || !(obj instanceof Obstacle ramp)
-                    || ramp.avoidMethod() != Obstacle.AvoidMethod.RAMP) {
-                continue;
-            }
-            if (Math.abs(ramp.getX() - container.getX()) <= 0.5
-                    && ramp.getZ() < container.getZ()
-                    && container.getZ() - ramp.getZ() <= Config.RAMP_Z_OFFSET + 1.5) {
-                return ramp;
-            }
-        }
-        return null;
+        return EndlessV3Observer.observeLiveSession(session, fiveActions, pickupObs, extendedObs);
     }
 
     private static boolean passed(EntitySpec obstacle, double playerRear) {

@@ -24,6 +24,7 @@ public class GameOverState implements GameState {
     private int survivalSeconds = 0;
     private boolean newDistanceRecord = false;
     private boolean newTimeRecord = false;
+    private boolean aiDemo = false;
     private java.util.List<com.ycom.system.mission.Mission> missions = java.util.List.of();
     private int missionReward = 0;
     private double time = 0.0;
@@ -47,6 +48,7 @@ public class GameOverState implements GameState {
             this.survivalSeconds = result.survivalSeconds();
             this.newDistanceRecord = result.newDistanceRecord();
             this.newTimeRecord = result.newTimeRecord();
+            this.aiDemo = result.aiDemo();
             this.missions = result.missions();
             this.missionReward = result.missionReward();
         } else {
@@ -56,6 +58,7 @@ public class GameOverState implements GameState {
             this.survivalSeconds = 0;
             this.newDistanceRecord = false;
             this.newTimeRecord = false;
+            this.aiDemo = false;
             this.missions = java.util.List.of();
             this.missionReward = 0;
         }
@@ -147,7 +150,7 @@ public class GameOverState implements GameState {
     }
 
     private void drawTitle(GraphicsContext gc) {
-        String text = isWin ? "胜利！" : "游戏结束";
+        String text = aiDemo ? "AI 观战结束" : (isWin ? "胜利！" : "游戏结束");
         gc.setFont(Font.font("Arial Black", FontWeight.EXTRA_BOLD, 90));
         gc.setTextAlign(TextAlignment.CENTER);
         double cx = Config.LOGICAL_WIDTH * 0.3;
@@ -157,9 +160,12 @@ public class GameOverState implements GameState {
         gc.setLineWidth(12.0);
         gc.strokeText(text, cx, cy);
         
-        gc.setFill(isWin ? UIUtils.YELLOW : UIUtils.RED);
+        gc.setFill(aiDemo ? UIUtils.CYAN : (isWin ? UIUtils.YELLOW : UIUtils.RED));
         gc.fillText(text, cx, cy);
 
+        if (aiDemo) {
+            return;
+        }
         if (mode == GameMode.ENDLESS) {
             String banner = newHighScore ? "新的无尽最高分！"
                     : (newDistanceRecord || newTimeRecord ? "刷新无尽纪录！" : null);
@@ -237,9 +243,13 @@ public class GameOverState implements GameState {
         gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 30));
         gc.setTextAlign(TextAlignment.CENTER);
         
-        String bestLabel = endless ? "无尽最佳" : "最高分";
-        String stats = String.format("金币：%s   |   胶囊：%s   |   %s：%s", coins, caps, bestLabel, best);
-        gc.fillText(stats, x + w / 2.0, y + h / 2.0 + 10);
+        if (aiDemo) {
+            gc.fillText("AI 演示局  ·  不计入个人存档与排行榜", x + w / 2.0, y + h / 2.0 + 10);
+        } else {
+            String bestLabel = endless ? "无尽最佳" : "最高分";
+            String stats = String.format("金币：%s   |   胶囊：%s   |   %s：%s", coins, caps, bestLabel, best);
+            gc.fillText(stats, x + w / 2.0, y + h / 2.0 + 10);
+        }
     }
 
     private void drawMissionCard(GraphicsContext gc) {
@@ -310,7 +320,8 @@ public class GameOverState implements GameState {
         double w = 400, h = 80;
         double x = Config.LOGICAL_WIDTH * 0.3 - w / 2.0;
         double y = 750;
-        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.CYAN, "挑战影子 (G)", 28);
+        String label = aiDemo ? "挑战这局 AI 影子 (G)" : "挑战影子 (G)";
+        return new UIUtils.NeoBtn(x, y, w, h, UIUtils.CYAN, label, 28);
     }
 
     private UIUtils.NeoBtn btnMenu() {

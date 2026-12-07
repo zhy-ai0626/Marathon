@@ -73,6 +73,8 @@ public class MainMenuState implements GameState {
             else if (btnEasy().contains(mx, my)) startGame(Config.Difficulty.EASY);
             else if (btnMedium().contains(mx, my)) startGame(Config.Difficulty.MEDIUM);
             else if (btnHard().contains(mx, my)) startGame(Config.Difficulty.HARD);
+            else if (btnWatchAi().contains(mx, my)) startAiDemo();
+            else if (btnRaceAiGhost().contains(mx, my)) startRaceAiGhost();
             else if (Session.isLoggedIn() && btnShop().contains(mx, my)) gsm.setState(StateId.SHOP);
             else if (btnInstruction().contains(mx, my)) gsm.setState(StateId.INSTRUCTION);
             else if (btnLeaderboard().contains(mx, my)) gsm.setState(StateId.LEADERBOARD);
@@ -165,6 +167,22 @@ public class MainMenuState implements GameState {
         gsm.setState(StateId.PLAYING);
     }
 
+    private void startAiDemo() {
+        GameState state = gsm.getState(StateId.PLAYING);
+        if (state instanceof PlayingState playingState) {
+            playingState.startAiDemo(Config.Difficulty.MEDIUM);
+        }
+        gsm.setState(StateId.PLAYING);
+    }
+
+    private void startRaceAiGhost() {
+        GameState state = gsm.getState(StateId.PLAYING);
+        if (state instanceof PlayingState playingState) {
+            playingState.startRaceAiGhost(Config.Difficulty.MEDIUM, selectedMode);
+        }
+        gsm.setState(StateId.PLAYING);
+    }
+
     @Override
     public void render() {
         GraphicsContext gc = canvas.getGraphicsContext2D();
@@ -185,6 +203,8 @@ public class MainMenuState implements GameState {
         UIUtils.drawNeoButton(gc, input, btnEasy());
         UIUtils.drawNeoButton(gc, input, btnMedium());
         UIUtils.drawNeoButton(gc, input, btnHard());
+        UIUtils.drawNeoButton(gc, input, btnWatchAi());
+        UIUtils.drawNeoButton(gc, input, btnRaceAiGhost());
         
         UIUtils.drawNeoButton(gc, input, btnInstruction());
         UIUtils.drawNeoButton(gc, input, btnLeaderboard());
@@ -361,5 +381,13 @@ public class MainMenuState implements GameState {
 
     private UIUtils.NeoBtn btnSettings() {
         return new UIUtils.NeoBtn(15, 58, 144, 48, UIUtils.CYAN, "设置", 18);
+    }
+
+    private UIUtils.NeoBtn btnWatchAi() {
+        return new UIUtils.NeoBtn(Config.LOGICAL_WIDTH - 680, 665, 310, 68, UIUtils.CYAN, "AI 观战", 24);
+    }
+
+    private UIUtils.NeoBtn btnRaceAiGhost() {
+        return new UIUtils.NeoBtn(Config.LOGICAL_WIDTH - 350, 665, 310, 68, UIUtils.YELLOW, "挑战 AI 影子", 24);
     }
 }

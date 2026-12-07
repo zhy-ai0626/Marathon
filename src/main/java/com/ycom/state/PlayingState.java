@@ -9,6 +9,9 @@ import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import com.ycom.account.PlayerProfile;
+import com.ycom.ai.AiActionInput;
+import com.ycom.ai.AiGhostSimulator;
+import com.ycom.ai.DuelingQNet;
 import com.ycom.core.Config;
 import com.ycom.core.DailyChallengeStore;
 import com.ycom.core.DailySeed;
@@ -19,6 +22,7 @@ import com.ycom.replay.Replay;
 import com.ycom.replay.ReplayPlayer;
 import com.ycom.replay.ReplayRecorder;
 import com.ycom.replay.ReplayStore;
+import com.ycom.system.ActionInput;
 import com.ycom.system.GameSession;
 import com.ycom.system.InputSystem;
 import com.ycom.system.RenderSystem;
@@ -68,6 +72,10 @@ public class PlayingState implements GameState {
     private final com.ycom.core.ResumeCountdown resumeCountdown = new com.ycom.core.ResumeCountdown();
     private final com.ycom.core.TutorialController tutorial = new com.ycom.core.TutorialController();
     private boolean tutorialActive = false;
+    private boolean aiControlled = false;
+    private boolean racingAiGhost = false;
+    private AiActionInput aiInput;
+    private int aiGhostDistanceMeters = 0;
     // Set from the FX thread on window focus loss; consumed on the physics thread.
     private volatile boolean autoPauseRequested = false;
 
@@ -91,7 +99,13 @@ public class PlayingState implements GameState {
     }
 
     public void resetGame() {
-        resetGame(currentDifficulty, currentMode);
+        if (aiControlled) {
+            startAiDemo(currentDifficulty);
+        } else if (racingAiGhost) {
+            startRaceAiGhost(currentDifficulty, currentMode);
+        } else {
+            resetGame(currentDifficulty, currentMode);
+        }
     }
 
     public void resetGame(Config.Difficulty difficulty) {
@@ -102,9 +116,63 @@ public class PlayingState implements GameState {
         resetGame(difficulty, mode, null);
     }
 
+    /** Starts an isolated Endless AI Spectator run controlled by the embedded Dueling DQN policy. */
+    public void startAiDemo(Config.Difficulty difficulty) {
+        currentDifficulty = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
+        currentMode = GameMode.ENDLESS;
+        dailyChallenge = null;
+        aiControlled = true;
+        racingAiGhost = false;
+        aiGhostDistanceMeters = 0;
+        aiInput = new AiActionInput(DuelingQNet.loadDefault());
+        ghostTrace = null;
+        currentTheme = com.ycom.theme.TrackTheme.fromId(com.ycom.settings.SettingsService.get().selectedTheme);
+        initialTheme = currentTheme;
+        long seed = new java.util.Random().nextLong();
+        GameSession nextSession = new GameSession(
+                currentDifficulty, currentMode, seed, 0, 0, false, this::onPlayerDied);
+        initLiveSession(nextSession, GameMode.ENDLESS_RULES_VERSION, false, 0, 0, false);
+    }
+
+    /** Pre-simulates an AI ghost on a fresh run seed (or today's Daily seed) and lets the player race it. */
+    public void startRaceAiGhost(Config.Difficulty difficulty, GameMode mode) {
+        currentDifficulty = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
+        currentMode = mode == null ? GameMode.ENDLESS : mode;
+        aiControlled = false;
+        aiInput = null;
+        dailyChallenge = currentMode == GameMode.DAILY
+                ? DailySeed.challengeFor(DailySeed.todayUtc())
+                : null;
+        long seed = dailyChallenge != null ? dailyChallenge.seed() : new java.util.Random().nextLong();
+        currentTheme = dailyChallenge != null
+                ? com.ycom.theme.TrackTheme.dailyTheme(dailyChallenge.seed())
+                : com.ycom.theme.TrackTheme.fromId(com.ycom.settings.SettingsService.get().selectedTheme);
+        initialTheme = currentTheme;
+
+        // Pre-simulation must finish completely before constructing the live session (TimeManager is static).
+        AiGhostSimulator.Result sim = AiGhostSimulator.simulate(
+                currentDifficulty, currentMode, seed, currentTheme, AiGhostSimulator.DEFAULT_MAX_TICKS);
+        ghostTrace = sim.trace();
+        aiGhostDistanceMeters = sim.finalDistance();
+        racingAiGhost = true;
+
+        boolean headStart = profile.tryConsumeHeadStart();
+        String rulesVersion = dailyChallenge != null
+                ? dailyChallenge.rulesVersion()
+                : (currentMode == GameMode.ENDLESS ? GameMode.ENDLESS_RULES_VERSION : null);
+        GameSession nextSession = new GameSession(
+                currentDifficulty, currentMode, seed,
+                profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
+        initLiveSession(nextSession, rulesVersion, headStart, profile.coins(), profile.capsules(), true);
+    }
+
     private void resetGame(Config.Difficulty difficulty, GameMode mode, Replay ghostReplay) {
         currentDifficulty = difficulty == null ? Config.DEFAULT_DIFFICULTY : difficulty;
         currentMode = mode == null ? GameMode.ENDLESS : mode;
+        aiControlled = false;
+        racingAiGhost = false;
+        aiGhostDistanceMeters = 0;
+        aiInput = null;
         dailyChallenge = null;
         if (currentMode == GameMode.DAILY) {
             if (ghostReplay != null) {
@@ -122,47 +190,54 @@ public class PlayingState implements GameState {
                 ? com.ycom.theme.TrackTheme.dailyTheme(dailyChallenge.seed())
                 : com.ycom.theme.TrackTheme.fromId(com.ycom.settings.SettingsService.get().selectedTheme);
         initialTheme = currentTheme;
-        currentZoneIndex = 0;
-        AudioManager.setThemeBgm(currentTheme.definition().bgmFile());
-        renderSystem = new RenderSystem(canvas, profile.selectedSkin(), currentTheme);
         boolean headStart = profile.tryConsumeHeadStart();
         String runRulesVersion = null;
+        GameSession nextSession;
         if (dailyChallenge != null) {
             runRulesVersion = dailyChallenge.rulesVersion();
-            session = new GameSession(currentDifficulty, currentMode, dailyChallenge.seed(),
+            nextSession = new GameSession(currentDifficulty, currentMode, dailyChallenge.seed(),
                     profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
         } else if (ghostReplay != null) {
             runRulesVersion = currentMode == GameMode.ENDLESS
                     ? ghostReplay.header().rulesVersion()
                     : null;
             boolean endlessV2 = currentMode != GameMode.ENDLESS || GameMode.usesEndlessV2Rules(runRulesVersion);
-            session = new GameSession(currentDifficulty, currentMode, ghostReplay.header().seed(),
+            nextSession = new GameSession(currentDifficulty, currentMode, ghostReplay.header().seed(),
                     profile.coins(), profile.capsules(), headStart, this::onPlayerDied, false, endlessV2);
         } else {
             if (currentMode == GameMode.ENDLESS) {
                 runRulesVersion = GameMode.ENDLESS_RULES_VERSION;
             }
-            session = new GameSession(currentDifficulty, currentMode, profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
+            nextSession = new GameSession(currentDifficulty, currentMode, profile.coins(), profile.capsules(), headStart, this::onPlayerDied);
         }
+        initLiveSession(nextSession, runRulesVersion, headStart, profile.coins(), profile.capsules(), true);
+    }
+
+    private void initLiveSession(GameSession nextSession, String rulesVersion, boolean headStart,
+                                 int startingCoins, int startingCapsules, boolean allowTutorial) {
+        currentZoneIndex = 0;
+        AudioManager.setThemeBgm(currentTheme.definition().bgmFile());
+        renderSystem = new RenderSystem(canvas, profile.selectedSkin(), currentTheme);
+        session = nextSession;
         recorder = new ReplayRecorder(session.seed(), currentMode.name(),
                 currentDifficulty.name(), currentTheme.name(), profile.selectedSkin().id(),
                 dailyChallenge == null ? null : dailyChallenge.date().toString(),
-                runRulesVersion,
-                headStart, profile.coins(), profile.capsules());
+                rulesVersion,
+                headStart, startingCoins, startingCapsules);
         session.setObstacleKit(currentTheme.definition().obstacleKit());
         currentSeed = session.seed();
         sessionId = SESSION_IDS.incrementAndGet();
         com.ycom.util.GameLog.info(
-                "Run start: version=%s session=%d seed=%d mode=%s difficulty=%s theme=%s",
+                "Run start: version=%s session=%d seed=%d mode=%s difficulty=%s theme=%s ai=%s",
                 Config.GAME_VERSION, sessionId, currentSeed,
-                currentMode.name(), currentDifficulty.name(), currentTheme.name());
+                currentMode.name(), currentDifficulty.name(), currentTheme.name(), aiControlled);
         awaitingRevival = false;
         settled = false;
         pendingResult = null;
         deathSequence.cancel();
         resumeCountdown.cancel();
         autoPauseRequested = false;
-        tutorialActive = !com.ycom.settings.SettingsService.get().tutorialCompleted;
+        tutorialActive = allowTutorial && !com.ycom.settings.SettingsService.get().tutorialCompleted;
         if (tutorialActive) {
             tutorial.start();
         }
@@ -226,10 +301,14 @@ public class PlayingState implements GameState {
             return;
         }
 
-        if (recorder != null) {
-            recorder.sample(input, session.ticks());
+        if (aiControlled && aiInput != null) {
+            aiInput.beforeTick(session);
         }
-        session.update(dt, input);
+        ActionInput stepInput = aiControlled && aiInput != null ? aiInput : input;
+        if (recorder != null) {
+            recorder.sample(stepInput, session.ticks());
+        }
+        session.update(dt, stepInput);
         AudioManager.setBgmRate(TimeManager.getAudioRate());
 
         if (session.isWinReached() && !deathSequence.isActive() && !awaitingRevival) {
@@ -238,6 +317,16 @@ public class PlayingState implements GameState {
     }
 
     private void onPlayerDied() {
+        if (aiControlled) {
+            if (session.canCapsuleRevive() && session.reviveWithCapsule()) {
+                if (recorder != null) {
+                    recorder.markRevive(true, session.ticks());
+                }
+                return;
+            }
+            finishRun(false);
+            return;
+        }
         if (session.canOfferRevive()) {
             awaitingRevival = true;
             AudioManager.pauseBGM();
@@ -251,7 +340,7 @@ public class PlayingState implements GameState {
         pendingResult = new GameResult(session.score(), win, settlement.newHighScore(),
                 session.missions(), session.missionRewardCoins(),
                 currentMode, session.distanceMeters(), session.survivalSeconds(),
-                settlement.newDistanceRecord(), settlement.newTimeRecord());
+                settlement.newDistanceRecord(), settlement.newTimeRecord(), aiControlled);
         AudioManager.stopBGM();
         AudioManager.playSfx(win ? "win" : "ascension");
         deathSequence.begin(win);
@@ -313,6 +402,10 @@ public class PlayingState implements GameState {
         }
         settled = true;
         saveReplay();
+        // AI Spectator runs are strictly isolated from human account scores, wallet, and leaderboards.
+        if (aiControlled) {
+            return new PlayerProfile.RunSettlement(false);
+        }
         if (dailyChallenge != null) {
             return settleDailyRun();
         }
@@ -363,7 +456,9 @@ public class PlayingState implements GameState {
                 session.ticks(), session.score(), session.distanceMeters());
         recorder = null;
         lastReplay = replay;
-        ReplayStore.shared().save(replay);
+        if (!aiControlled) {
+            ReplayStore.shared().save(replay);
+        }
     }
 
     /** The replay of the most recently settled run, or {@code null}. */
@@ -423,6 +518,9 @@ public class PlayingState implements GameState {
             scene.setCursor(currentCursor);
         }
 
+        if (!deathSequence.isActive() && !awaitingRevival && (aiControlled || racingAiGhost)) {
+            drawAiModeBanner();
+        }
         if (deathSequence.isActive()) {
             drawDeathAnimation();
         }
@@ -434,6 +532,30 @@ public class PlayingState implements GameState {
         } else if (tutorialActive && !deathSequence.isActive() && !awaitingRevival) {
             drawTutorial();
         }
+    }
+
+    private void drawAiModeBanner() {
+        GraphicsContext gc = canvas.getGraphicsContext2D();
+        String text = aiControlled
+                ? "AI 托管观战  ·  Endless V3.5  ·  按 ESC 暂停/退出"
+                : "挑战 AI 影子  ·  AI 成绩 " + aiGhostDistanceMeters + " 米";
+        Color fill = aiControlled ? UIUtils.CYAN : UIUtils.YELLOW;
+        double w = 680;
+        double h = 42;
+        double x = (Config.LOGICAL_WIDTH - w) / 2.0;
+        double y = 18;
+        gc.setFill(UIUtils.BORDER);
+        gc.fillRect(x + 4, y + 4, w, h);
+        gc.setFill(fill);
+        gc.fillRect(x, y, w, h);
+        gc.setStroke(UIUtils.BORDER);
+        gc.setLineWidth(3.0);
+        gc.strokeRect(x, y, w, h);
+        gc.setFill(UIUtils.BORDER);
+        gc.setFont(Font.font("Arial Black", FontWeight.BOLD, 18));
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.fillText(text, x + w / 2.0, y + 28);
+        gc.setTextAlign(TextAlignment.LEFT);
     }
 
     private void drawTutorial() {
