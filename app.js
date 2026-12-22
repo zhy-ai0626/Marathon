@@ -110,6 +110,8 @@ function device() {
 
 // ---- screens
 
+/** The music plays through a run, steps back after a crash and is silent in the menu and in a pause. */
+const MUSIC_LEVELS = { running: 1, countdown: 1, crashed: .4, revive: .4, over: .4 };
 const PANELS = ['menu', 'paused', 'revive', 'over'];
 
 function enter(next, focus) {
@@ -120,6 +122,7 @@ function enter(next, focus) {
   $('pause').hidden = next !== 'running' && next !== 'countdown';
   $('count').hidden = next !== 'countdown';
   if (next !== 'running') $('practice').hidden = true;
+  setMusicLevel(MUSIC_LEVELS[next] ?? 0);
   if (focus) $(focus).focus({ preventScroll: true });
   else document.activeElement?.blur();
 }
@@ -334,6 +337,7 @@ addEventListener('keydown', event => {
     return;
   }
   if (event.code === 'KeyM' && !event.repeat) return toggleMute();
+  if (event.code === 'KeyN' && !event.repeat) return toggleMusic();
   if (event.code === 'Space' && !SPACE_PRESSES_BUTTONS.includes(state)) event.preventDefault();
   const action = KEYS[event.code];
   if (!action || state !== 'running') return;
@@ -357,6 +361,8 @@ addEventListener('click', event => {
 // One swipe is one action, sent as soon as the finger has moved far enough. Swipes may start
 // anywhere, including the empty bars beside the picture where thumbs rest, and fingers may overlap.
 const fingers = new Map();
+// Phones accept the end of a touch as permission to play sound, but not its start.
+for (const type of ['pointerup', 'touchend', 'click']) addEventListener(type, wakeSound, { capture: true, passive: true });
 addEventListener('pointerdown', event => {
   wakeSound();
   // The corner buttons lie where a thumb swipes, so swipes may start on them as well.
@@ -382,7 +388,15 @@ addEventListener('contextmenu', event => { if (TOUCH) event.preventDefault(); })
 function refreshMenu() {
   if (state === 'menu' && !$('options').hidden) describeMode();
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else refreshMenu(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    pause();
+    sound.context?.suspend().catch(() => {}); // no music from a page nobody is looking at
+  } else {
+    refreshMenu();
+    if (sound.context) wakeSound();
+  }
+});
 addEventListener('focus', refreshMenu);
 addEventListener('blur', pause);
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) pause(); });
@@ -419,11 +433,25 @@ function toggleMute() {
   sound.muted = !sound.muted;
   save('muted', sound.muted);
   showMute();
+  updateMusic();
+}
+
+function showMusic() {
+  $('music').innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor"/><circle cx="17.5" cy="16" r="2.5" fill="currentColor"/>'
+    + (music.on ? '</svg>' : '<path d="M3 3l18 18"/></svg>');
+  $('music').setAttribute('aria-label', music.on ? '关闭音乐' : '打开音乐');
+}
+function toggleMusic() {
+  music.on = !music.on;
+  save('music', music.on);
+  showMusic();
+  updateMusic();
 }
 
 $('menu-card').onsubmit = event => { event.preventDefault(); if (state === 'menu') newRun(!load('practised', false)); };
 $('go-practice').onclick = () => newRun(true);
 $('practice-skip').onclick = () => { skipPractice(); save('practised', true); countDown(); };
+$('music').onclick = event => { toggleMusic(); event.currentTarget.blur(); };
 $('mute').onclick = event => { toggleMute(); event.currentTarget.blur(); };
 $('pause').onclick = pause;
 $('resume').onclick = countDown;
@@ -453,6 +481,8 @@ async function loadTexture(key) {
 (async () => {
   sound.muted = load('muted', false);
   showMute();
+  music.on = load('music', true);
+  showMusic();
   if (loadProblem) return; // already explained by index.html
   let loaded = 0;
   await Promise.all(TEXTURES.map(async key => {
@@ -471,12 +501,13 @@ async function loadTexture(key) {
     if (saved) saved.checked = true;
   }
   $('controls-hint').textContent = TOUCH ? '左右滑换道，上滑跳，下滑滑铲。没有声音时，看看手机是否静音。'
-    : '方向键或 WASD 移动，P 暂停，M 静音。';
+    : '方向键或 WASD 移动，P 暂停，N 开关音乐，M 静音。';
   $('rotate-full').hidden = !CAN_TURN;
   if (WECHAT) $('rotate-text').textContent = OTHER_BROWSER;
   $('status').hidden = true;
   $('options').hidden = false;
   openMenu();
+  prepareMusic();
 })().catch(error => {
   scriptFailed();
   console.error(error);
