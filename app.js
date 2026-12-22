@@ -5,6 +5,8 @@ const TEXTURES = ['background', 'road_texture', 'container_front', 'container_si
   'obs_train', 'obs_jump', 'obs_slide',
   'obs_urban_jump', 'obs_urban_slide', 'obs_urban_block', 'obs_tunnel_jump', 'obs_tunnel_slide', 'obs_tunnel_block',
   'run', 'jump', 'boost', 'slide', 'coin', 'magnet', 'sprite', 'revival', 'treadmill', 'random',
+  'obs_campus_jump', 'obs_campus_slide', 'obs_campus_block', 'obs_exam_jump', 'obs_exam_slide', 'obs_exam_block',
+  'bldg_campus_hall', 'bldg_campus_flametree', 'bldg_campus_palm', 'bldg_campus_lotus', 'bldg_exam_shelf', 'bldg_exam_desk', 'bldg_exam_board',
   'pagoda', 'sakura', 'bldg_torii', 'bldg_castle', 'bldg_lantern', 'bldg_shop', 'bldg_bamboo', 'bldg_pine', 'bldg_kitsune', 'bldg_bell'];
 const MODES = { DAILY: '每日挑战', ENDLESS: '无尽模式' };
 const DIFFICULTIES = { EASY: '简单', MEDIUM: '普通', HARD: '困难' };
@@ -12,7 +14,7 @@ const TOUCH = matchMedia('(pointer: coarse)').matches;
 const PORTRAIT_PHONE = matchMedia('(orientation: portrait) and (pointer: coarse) and (max-width: 600px)');
 const canvas = $('game'), stage = $('stage');
 
-// menu | running | countdown | paused | crashed | revive | dying | over
+// menu | running | countdown | paused | crashed | revive | quiz | dying | over
 let state = 'menu';
 let run = null;                 // { mode, difficulty, day, best }
 let last = 0;                   // time of the previous animation frame, 0 after any break
@@ -111,8 +113,8 @@ function device() {
 // ---- screens
 
 /** The music plays through a run, steps back after a crash and is silent in the menu and in a pause. */
-const MUSIC_LEVELS = { running: 1, countdown: 1, crashed: .4, revive: .4, dying: .15, over: .4 };
-const PANELS = ['menu', 'paused', 'revive', 'over'];
+const MUSIC_LEVELS = { running: 1, countdown: 1, crashed: .4, revive: .4, quiz: .4, dying: .15, over: .4 };
+const PANELS = ['menu', 'paused', 'revive', 'quiz', 'over'];
 
 function enter(next, focus) {
   state = next;
@@ -120,6 +122,7 @@ function enter(next, focus) {
   entered = performance.now();
   for (const id of PANELS) $(id).hidden = id !== next;
   if (next !== 'dying') $('ascent').hidden = true;
+  $('tools').hidden = next === 'quiz'; // on a phone the question needs the whole width
   $('pause').hidden = next !== 'running' && next !== 'countdown';
   $('count').hidden = next !== 'countdown';
   if (next !== 'running') $('practice').hidden = true;
@@ -133,9 +136,11 @@ function choice(name) {
 }
 
 function describeMode() {
-  $('mode-note').textContent = choice('mode') === 'DAILY'
+  const daily = choice('mode') === 'DAILY';
+  $('map-choice').hidden = daily;
+  $('mode-note').textContent = daily
     ? `今天的地图：${dailyMap()}。大家跑同一条赛道，每天早上 8 点更换。`
-    : '赛道每次不同，每跑一段换一张地图。';
+    : '每跑 800 米换一张地图。撞倒后答对一道政治题，就能接着跑。';
 }
 
 function openMenu() {
@@ -159,7 +164,10 @@ function newRun(practice) {
   save('difficulty', difficulty);
   run = { mode, difficulty, day: mode === 'DAILY' ? dailyDate() : null };
   run.best = best(run);
-  begin(() => start(mode, difficulty, run.best, practice));
+  save('map', $('map').value);
+  const names = [...$('map').options].map(option => option.value).filter(Boolean);
+  const map = $('map').value || names[Math.floor(Math.random() * names.length)];
+  begin(() => start(mode, difficulty, run.best, map, practice));
 }
 
 function resumePlay() {
@@ -197,7 +205,7 @@ function crash() {
   enter('crashed');
   // A short freeze shows what was hit, and keeps a late tap off the buttons.
   setTimeout(() => {
-    if (canCapsuleRevive() || canCoinRevive()) askRevive();
+    if (canQuizRevive() || canCapsuleRevive() || canCoinRevive()) askRevive();
     else ascend();
   }, 600);
 }
@@ -278,7 +286,78 @@ function askRevive() {
   $('revive-capsule').textContent = `用胶囊（有 ${capsules()} 个）`;
   $('revive-coins').hidden = !canCoinRevive();
   $('revive-coins').textContent = `用 ${cost} 金币`;
-  enter('revive', canCapsuleRevive() ? 'revive-capsule' : 'revive-coins');
+  $('revive-quiz').hidden = $('revive-note').hidden = !canQuizRevive();
+  $('revive-note').textContent = quizRevives() ? `计入最高分的成绩：${rankedScore()} 分` : '第一次答题复活之后，这局的得分不再计入最高分。';
+  enter('revive', canQuizRevive() ? 'revive-quiz' : canCapsuleRevive() ? 'revive-capsule' : 'revive-coins');
+}
+
+// ---- quiz revive: any number of questions, one right answer pays for one revive
+
+let asking = false;
+
+function showQuestion() {
+  const { phase, topic, stem, options, correct, chosen, explanation } = JSON.parse(question());
+  const right = phase === 'RIGHT';
+  asking = phase === 'ASKING';
+  $('quiz-topic').textContent = topic;
+  $('quiz-stem').textContent = stem;
+  $('quiz-options').replaceChildren(...options.map((text, i) => {
+    const button = document.createElement('button'), label = document.createElement('span');
+    label.textContent = text;
+    button.append(label);
+    button.dataset.number = i + 1;
+    button.disabled = !asking;
+    button.onclick = () => chooseAnswer(i);
+    if (!asking) {
+      button.className = i === correct ? 'right' : i === chosen ? 'wrong' : 'other';
+      button.dataset.mark = i === correct ? '正确答案' : i === chosen ? '你的选择' : '';
+    }
+    return button;
+  }));
+  const tally = quizAnswered() ? `本局答对 ${quizCorrect()} / ${quizAnswered()} 题。` : '';
+  $('quiz-verdict').textContent = asking ? '' : right ? '答对了！' : '答错了，看看解析，再来一题。';
+  $('quiz-explanation').textContent = asking ? (TOUCH ? '点一个选项作答' : '按 1–4 或点选项作答') + '，不限时间。答错会换一题。' + tally : explanation;
+  $('quiz-next').hidden = asking;
+  $('quiz-next').textContent = right ? '复活，继续跑' : '下一题';
+  $('quiz-back').hidden = right; // a right answer is already worth a revive
+  enter('quiz', asking ? null : 'quiz-next');
+  $('quiz').scrollTop = 0;
+}
+
+function chooseAnswer(option) {
+  if (state !== 'quiz' || !asking) return;
+  const before = quizCorrect();
+  answerQuiz(option);
+  save('missed', missedQuestions());
+  playSound(quizCorrect() > before ? 'win' : 'slide');
+  showQuestion();
+}
+
+function afterAnswer() {
+  if (state !== 'quiz' || asking) return;
+  if (reviveWithQuiz()) {
+    showHud();
+    countDown();
+  } else {
+    nextQuestion();
+    showQuestion();
+  }
+}
+
+/** Leaves the question for the other choices. A right answer can only be spent. */
+function closeQuiz() {
+  if (state === 'quiz' && !$('quiz-back').hidden) askRevive();
+}
+
+/** Right answers and the longest quiz run on this device, kept apart from the best scores. */
+function studyRecord() {
+  const total = load('study', { correct: 0, distance: 0 });
+  total.correct += quizCorrect();
+  if (quizRevives()) total.distance = Math.max(total.distance, distance());
+  save('study', total);
+  return `答对 ${quizCorrect()} / ${quizAnswered()} 题，答题复活 ${quizRevives()} 次`
+    + (quizRevives() ? ` · 计入最高分的是第一次答题复活前的 ${rankedScore()} 分` : '')
+    + ` · 累计答对 ${total.correct} 题` + (total.distance ? `，答题最远 ${total.distance} 米` : '');
 }
 
 function useRevive(capsule) {
@@ -288,16 +367,18 @@ function useRevive(capsule) {
 }
 
 function finish() {
-  const points = score(), record = points > run.best;
+  const points = rankedScore(), record = points > run.best;
   if (record) {
     run.best = points;
     save(bestKey(run), { day: run.day, score: points });
     playSound('win');
   }
-  $('over-title').textContent = record ? '新的最高分！' : '这局结束了';
-  $('over-score').textContent = points + ' 分';
+  $('over-title').textContent = !record ? '这局结束了' : quizRevives() ? `新的最高分：${points} 分！` : '新的最高分！';
+  $('over-score').textContent = score() + ' 分';
   $('over-detail').textContent = `${distance()} 米 · ${seconds()} 秒 · 完成 ${missionsDone()} 个任务`
     + (record ? '' : ` · 最高 ${run.best} 分`);
+  $('over-quiz').hidden = !quizAnswered();
+  $('over-quiz').textContent = quizAnswered() ? studyRecord() : '';
   $('copy-note').textContent = '点「复制成绩」，发到群里和同学比一比。';
   $('copy-text').hidden = true;
   enter('over', 'again');
@@ -307,6 +388,7 @@ function finish() {
 function resultText() {
   return `YCOM 跑酷 · ${MODES[run.mode]}${run.day ? ' ' + run.day : ''} · ${DIFFICULTIES[run.difficulty]}\n`
     + `${score()} 分 · ${distance()} 米${reviveUsed() ? ' · 用过复活' : ''}\n`
+    + (quizAnswered() ? `政治题答对 ${quizCorrect()} / ${quizAnswered()} · 答题复活 ${quizRevives()} 次` + (quizRevives() ? ` · 答题复活前 ${rankedScore()} 分` : '') + '\n' : '')
     + `${device()} · ${framesPerSecond()} 帧/秒 · 画质 ${Math.round(quality.scale * 100)}% · 版本 ${VERSION}`;
 }
 
@@ -402,7 +484,8 @@ addEventListener('keydown', event => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (state !== 'dying' && (event.code === 'KeyP' || event.code === 'Escape')) {
     if (event.repeat) return;
-    if (state === 'paused') countDown();
+    if (state === 'quiz') { if (event.code === 'Escape') closeQuiz(); }
+    else if (state === 'paused') countDown();
     else pause();
     return;
   }
@@ -413,6 +496,8 @@ addEventListener('keydown', event => {
     event.preventDefault();
     return skipAscent();
   }
+  const number = /^(Digit|Numpad)([1-4])$/.exec(event.code);
+  if (state === 'quiz' && number && !event.repeat) return chooseAnswer(number[2] - 1);
   const action = KEYS[event.code];
   if (!action || state !== 'running') return;
   event.preventDefault();
@@ -481,7 +566,7 @@ document.addEventListener('fullscreenchange', () => { if (!document.fullscreenEl
 function guardBack() {
   if (!history.state?.run) history.pushState({ run: true }, '');
 }
-addEventListener('popstate', pause);
+addEventListener('popstate', () => { if (state === 'quiz') closeQuiz(); else pause(); });
 
 addEventListener('resize', fit);
 PORTRAIT_PHONE.addEventListener?.('change', event => { if (event.matches) pause(); });
@@ -532,6 +617,9 @@ $('mute').onclick = event => { toggleMute(); event.currentTarget.blur(); };
 $('pause').onclick = pause;
 $('resume').onclick = countDown;
 $('quit').onclick = () => { if (isPractising()) openMenu(); else finish(); };
+$('revive-quiz').onclick = () => { if (state === 'revive') { openQuiz(); showQuestion(); } };
+$('quiz-next').onclick = afterAnswer;
+$('quiz-back').onclick = closeQuiz;
 $('revive-capsule').onclick = () => useRevive(true);
 $('revive-coins').onclick = () => useRevive(false);
 $('revive-no').onclick = ascend;
@@ -557,6 +645,12 @@ async function loadTexture(key) {
   addImage(key, image, image.naturalWidth, image.naturalHeight);
 }
 
+async function loadQuestions() {
+  const response = await fetch(`assets/kaoyan-politics.json?v=${VERSION}`);
+  if (!response.ok) throw new Error('questions: ' + response.status);
+  loadQuiz(await response.text(), load('missed', ''));
+}
+
 (async () => {
   sound.muted = load('muted', false);
   showMute();
@@ -564,21 +658,28 @@ async function loadTexture(key) {
   showMusic();
   if (loadProblem) return; // already explained by index.html
   let loaded = 0;
-  await Promise.all(TEXTURES.map(async key => {
+  const parts = [...TEXTURES.map(key => () => loadTexture(key)), loadQuestions];
+  await Promise.all(parts.map(async part => {
     for (let attempt = 1; ; attempt++) {
-      try { await loadTexture(key); break; } catch (error) {
+      try { await part(); break; } catch (error) {
         if (attempt === 3) throw error;
         await new Promise(resolve => setTimeout(resolve, attempt * 1000));
       }
     }
     loaded++;
-    if (!loadProblem) $('status').textContent = `正在加载 ${loaded} / ${TEXTURES.length}`;
+    if (!loadProblem) $('status').textContent = `正在加载 ${loaded} / ${parts.length}`;
   }));
   attach(canvas, 1);
   for (const name of ['mode', 'difficulty']) {
     const saved = document.querySelector(`input[name=${name}][value="${load(name, '')}"]`);
     if (saved) saved.checked = true;
   }
+  for (const line of maps().split('\n')) {
+    const [name, label] = line.split('\t');
+    $('map').add(new Option(label, name));
+  }
+  $('map').value = load('map', '');
+  if ($('map').selectedIndex < 0) $('map').value = '';
   $('controls-hint').textContent = TOUCH ? '左右滑换道，上滑跳，下滑滑铲。没有声音时，看看手机是否静音。'
     : '方向键或 WASD 移动，P 暂停，N 开关音乐，M 静音。';
   $('rotate-full').hidden = !CAN_TURN;

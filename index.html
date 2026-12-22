@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-version="1223-fe3faa">
+<html lang="zh-CN" data-version="1223-9bac65">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#1c1a17">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>YCOM 跑酷 · 试玩版</title>
-<link rel="icon" href="assets/coin.webp?v=1223-fe3faa">
-<link rel="stylesheet" href="style.css?v=1223-fe3faa">
+<link rel="icon" href="assets/coin.webp?v=1223-9bac65">
+<link rel="stylesheet" href="style.css?v=1223-9bac65">
 </head>
 <body>
 <div id="stage">
@@ -53,6 +53,7 @@
         <label><input type="radio" name="difficulty" value="HARD"><span>困难</span></label>
       </fieldset>
       <p id="mode-note"></p>
+      <label id="map-choice" hidden>起始地图 <select id="map"><option value="">随机</option></select></label>
       <div class="row">
         <button type="submit" class="primary" id="go">开始</button>
         <button type="button" id="go-practice">先练教程</button>
@@ -78,9 +79,24 @@
     <h2>继续奔跑？</h2>
     <p id="revive-text"></p>
     <div class="row">
+      <button class="primary" id="revive-quiz">答题复活（免费）</button>
       <button class="primary" id="revive-capsule"></button>
       <button class="primary" id="revive-coins"></button>
       <button id="revive-no">不复活</button>
+    </div>
+    <p class="hint" id="revive-note"></p>
+  </div>
+</div>
+
+<div class="panel" id="quiz" hidden>
+  <div class="card">
+    <div id="quiz-head"><h2>答题复活</h2><span id="quiz-topic"></span></div>
+    <p id="quiz-stem"></p>
+    <div id="quiz-options"></div>
+    <p id="quiz-feedback" role="status"><strong id="quiz-verdict"></strong><span id="quiz-explanation"></span></p>
+    <div class="row">
+      <button class="primary" id="quiz-next"></button>
+      <button id="quiz-back">返回</button>
     </div>
   </div>
 </div>
@@ -90,6 +106,7 @@
     <h2 id="over-title"></h2>
     <p class="score" id="over-score"></p>
     <p id="over-detail"></p>
+    <p id="over-quiz"></p>
     <div class="row">
       <button class="primary" id="again">再来一局</button>
       <button id="copy">复制成绩</button>
@@ -125,9 +142,9 @@ try {
   showLoadProblem('这个浏览器太旧，打不开游戏。请更新系统或浏览器，或换用新版 Chrome、Edge。');
 }
 </script>
-<script src="sound.js?v=1223-fe3faa" onerror="scriptFailed()"></script>
-<script src="music.js?v=1223-fe3faa" onerror="scriptFailed()"></script>
-<script src="game.js?v=1223-fe3faa" onerror="scriptFailed()"></script>
-<script src="app.js?v=1223-fe3faa" onerror="scriptFailed()"></script>
+<script src="sound.js?v=1223-9bac65" onerror="scriptFailed()"></script>
+<script src="music.js?v=1223-9bac65" onerror="scriptFailed()"></script>
+<script src="game.js?v=1223-9bac65" onerror="scriptFailed()"></script>
+<script src="app.js?v=1223-9bac65" onerror="scriptFailed()"></script>
 </body>
 </html>
