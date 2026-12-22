@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-version="1223-a57354">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1c1a17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>YCOM 跑酷 · 试玩版</title>
+<link rel="icon" href="assets/coin.webp?v=1223-a57354">
+<link rel="stylesheet" href="style.css?v=1223-a57354">
+</head>
+<body>
+<div id="stage">
+  <canvas id="game" aria-label="游戏画面"></canvas>
+  <!-- Covers the two panels drawn in the picture where they would be too small to read. -->
+  <div id="hud" hidden>
+    <div id="hud-run"><strong id="hud-score"></strong><span id="hud-distance"></span><span id="hud-coins"></span><span id="hud-capsules"></span></div>
+    <div id="hud-missions"></div>
+  </div>
+</div>
+
+<div id="practice" hidden>
+  <strong id="practice-key"></strong>
+  <span id="practice-text"></span>
+  <small id="practice-progress"></small>
+  <button id="practice-skip" class="small">跳过教程</button>
+</div>
+
+<div id="count" aria-live="assertive" hidden></div>
+
+<div id="tools">
+  <button id="mute" class="tool"></button>
+  <button id="pause" class="tool" aria-label="暂停" hidden>Ⅱ</button>
+</div>
+
+<div class="panel" id="menu">
+  <form class="card" id="menu-card">
+    <h1>YCOM 跑酷</h1>
+    <p id="status" role="status">正在加载…</p>
+    <div class="row" id="retry" hidden><button type="button" class="primary" onclick="location.reload()">重试</button></div>
+    <div id="options" hidden>
+      <fieldset>
+        <legend>模式</legend>
+        <label><input type="radio" name="mode" value="DAILY" checked><span>每日挑战</span></label>
+        <label><input type="radio" name="mode" value="ENDLESS"><span>无尽模式</span></label>
+      </fieldset>
+      <fieldset>
+        <legend>难度</legend>
+        <label><input type="radio" name="difficulty" value="EASY"><span>简单</span></label>
+        <label><input type="radio" name="difficulty" value="MEDIUM" checked><span>普通</span></label>
+        <label><input type="radio" name="difficulty" value="HARD"><span>困难</span></label>
+      </fieldset>
+      <p id="mode-note"></p>
+      <div class="row">
+        <button type="submit" class="primary" id="go">开始</button>
+        <button type="button" id="go-practice">先练教程</button>
+      </div>
+      <p class="hint" id="controls-hint"></p>
+    </div>
+  </form>
+</div>
+
+<div class="panel" id="paused" hidden>
+  <div class="card">
+    <h2>暂停</h2>
+    <p id="paused-text"></p>
+    <div class="row">
+      <button class="primary" id="resume">继续</button>
+      <button id="quit">结束这局</button>
+    </div>
+  </div>
+</div>
+
+<div class="panel" id="revive" hidden>
+  <div class="card">
+    <h2>继续奔跑？</h2>
+    <p id="revive-text"></p>
+    <div class="row">
+      <button class="primary" id="revive-capsule"></button>
+      <button class="primary" id="revive-coins"></button>
+      <button id="revive-no">不复活</button>
+    </div>
+  </div>
+</div>
+
+<div class="panel" id="over" hidden>
+  <div class="card">
+    <h2 id="over-title"></h2>
+    <p class="score" id="over-score"></p>
+    <p id="over-detail"></p>
+    <div class="row">
+      <button class="primary" id="again">再来一局</button>
+      <button id="copy">复制成绩</button>
+      <button id="back">回菜单</button>
+    </div>
+    <p class="hint" id="copy-note">点「复制成绩」，发到群里和同学比一比。</p>
+    <textarea id="copy-text" readonly rows="3" hidden aria-label="成绩文字"></textarea>
+  </div>
+</div>
+
+<div id="rotate">
+  <div class="card">
+    <h2>请把手机横过来</h2>
+    <p id="rotate-text">转不动的话，先关掉手机的方向锁定。</p>
+    <button class="primary" id="rotate-full" hidden>横屏全屏</button>
+  </div>
+</div>
+
+<noscript>这个游戏需要打开浏览器的 JavaScript。</noscript>
+<script>
+// Old syntax on purpose: this part must run in browsers that cannot read the rest.
+var loadProblem = '';
+function showLoadProblem(text) {
+  loadProblem = loadProblem || text;
+  document.getElementById('status').textContent = loadProblem;
+  document.getElementById('retry').hidden = false;
+}
+function scriptFailed() { showLoadProblem('加载失败，请检查网络后重试。'); }
+try {
+  if (!window.BigInt64Array) throw 0;
+  new Function('a', 'return a?.b ?? 1');
+} catch (e) {
+  showLoadProblem('这个浏览器太旧，打不开游戏。请更新系统或浏览器，或换用新版 Chrome、Edge。');
+}
+</script>
+<script src="sound.js?v=1223-a57354" onerror="scriptFailed()"></script>
+<script src="game.js?v=1223-a57354" onerror="scriptFailed()"></script>
+<script src="app.js?v=1223-a57354" onerror="scriptFailed()"></script>
+</body>
+</html>

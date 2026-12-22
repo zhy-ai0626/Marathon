@@ -1,0 +1,483 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const VERSION = document.documentElement.dataset.version;
+const TEXTURES = ['background', 'road_texture', 'container_front', 'container_side', 'container_top', 'obs_ramp_tex',
+  'obs_train', 'obs_jump', 'obs_slide',
+  'obs_urban_jump', 'obs_urban_slide', 'obs_urban_block', 'obs_tunnel_jump', 'obs_tunnel_slide', 'obs_tunnel_block',
+  'run', 'jump', 'boost', 'slide', 'coin', 'magnet', 'sprite', 'revival', 'treadmill', 'random',
+  'pagoda', 'sakura', 'bldg_torii', 'bldg_castle', 'bldg_lantern', 'bldg_shop', 'bldg_bamboo', 'bldg_pine', 'bldg_kitsune', 'bldg_bell'];
+const MODES = { DAILY: '每日挑战', ENDLESS: '无尽模式' };
+const DIFFICULTIES = { EASY: '简单', MEDIUM: '普通', HARD: '困难' };
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+const PORTRAIT_PHONE = matchMedia('(orientation: portrait) and (pointer: coarse) and (max-width: 600px)');
+const canvas = $('game'), stage = $('stage');
+
+// menu | running | countdown | paused | crashed | revive | over
+let state = 'menu';
+let run = null;                 // { mode, difficulty, day, best }
+let last = 0;                   // time of the previous animation frame, 0 after any break
+let intervals = [], costs = []; // milliseconds per frame, since the run started
+let entered = 0;                // when the current screen appeared
+let drawsPerFrame = 1;          // raised only by tools/measure.mjs, to find the headroom
+
+// ---- settings kept on this device; private windows may refuse
+
+const unsaved = {}; // until the page is closed
+
+function load(key, fallback) {
+  if (key in unsaved) return unsaved[key];
+  try { return JSON.parse(localStorage.getItem('ycom.' + key)) ?? fallback; } catch { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem('ycom.' + key, JSON.stringify(value)); } catch { unsaved[key] = value; }
+}
+function bestKey(r) {
+  return 'best.' + (r.mode === 'DAILY' ? 'daily' : 'endless') + '.' + r.difficulty;
+}
+/** Best score of the mode and difficulty; the daily one counts for its own day only. */
+function best(r) {
+  const saved = load(bestKey(r), null);
+  return saved && saved.day === r.day ? saved.score : 0;
+}
+
+// ---- canvas size and automatic quality
+
+const quality = { scale: 1, samples: [], full: 0, settled: false };
+
+function fit() {
+  // Draw at screen resolution, but never above the game's own 1920x1080.
+  const pixels = stage.clientWidth * (window.devicePixelRatio || 1);
+  const scale = Math.max(0.2, Math.min(1, pixels / 1920) * quality.scale);
+  if (canvas.width !== Math.round(1920 * scale)) attach(canvas, scale);
+  $('hud').hidden = !run || stage.clientWidth >= 1000;
+  showHud();
+}
+
+/** Lowers the resolution in two steps while frames are slow, and goes back if even that did not help. */
+function watchQuality(elapsed) {
+  if (quality.settled || elapsed > 250) return;
+  quality.samples.push(elapsed);
+  if (quality.samples.length < 90) return;
+  const typical = quality.samples.reduce((a, b) => a + b, 0) / quality.samples.length;
+  quality.samples = [];
+  if (quality.scale === 1) {
+    if (typical < 21) return;
+    quality.full = typical;
+    quality.scale = .7;
+  } else if (typical < 21) {
+    return;
+  } else if (quality.scale === .7) {
+    quality.scale = .5;
+  } else {
+    // A phone in power saving mode is fixed at 30 frames per second whatever the resolution.
+    quality.settled = true;
+    if (typical < quality.full * .9) return;
+    quality.scale = 1;
+  }
+  fit();
+}
+
+// ---- statistics
+
+function percentile(values, p) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
+}
+
+function stats() {
+  const line = v => ({ p50: percentile(v, .5), p95: percentile(v, .95), p99: percentile(v, .99), max: v.reduce((a, b) => Math.max(a, b), 0) });
+  return { frames: intervals.length, interval: line(intervals), script: line(costs),
+    over20ms: intervals.filter(v => v > 20).length, over34ms: intervals.filter(v => v > 34).length,
+    canvas: canvas.width + 'x' + canvas.height };
+}
+
+function framesPerSecond() {
+  const total = intervals.reduce((a, b) => a + b, 0);
+  return total ? Math.round(1000 * intervals.length / total) : 0;
+}
+
+const WECHAT = /MicroMessenger/.test(navigator.userAgent);
+const IPAD = /iPad/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+
+function device() {
+  const agent = navigator.userAgent;
+  const system = /iPhone/.test(agent) ? 'iPhone' : IPAD ? 'iPad'
+    : /Android/.test(agent) ? 'Android' : /Windows/.test(agent) ? 'Windows' : /Mac/.test(agent) ? 'Mac' : '其他系统';
+  const browser = WECHAT ? '微信' : /Edg/.test(agent) ? 'Edge' : /Firefox|FxiOS/.test(agent) ? 'Firefox'
+    : /Chrome|CriOS/.test(agent) ? 'Chrome' : /Safari/.test(agent) ? 'Safari' : '其他浏览器';
+  return system + ' ' + browser;
+}
+
+// ---- screens
+
+const PANELS = ['menu', 'paused', 'revive', 'over'];
+
+function enter(next, focus) {
+  state = next;
+  last = 0;
+  entered = performance.now();
+  for (const id of PANELS) $(id).hidden = id !== next;
+  $('pause').hidden = next !== 'running' && next !== 'countdown';
+  $('count').hidden = next !== 'countdown';
+  if (next !== 'running') $('practice').hidden = true;
+  if (focus) $(focus).focus({ preventScroll: true });
+  else document.activeElement?.blur();
+}
+
+function choice(name) {
+  return document.querySelector(`input[name=${name}]:checked`).value;
+}
+
+function describeMode() {
+  $('mode-note').textContent = choice('mode') === 'DAILY'
+    ? `今天的地图：${dailyMap()}。大家跑同一条赛道，每天早上 8 点更换。`
+    : '赛道每次不同，每跑一段换一张地图。';
+}
+
+function openMenu() {
+  describeMode();
+  enter('menu', 'go');
+}
+
+function begin(startRun) {
+  startRun();
+  fit();
+  intervals = [];
+  costs = [];
+  resumePlay();
+}
+
+function newRun(practice) {
+  wakeSound();
+  goFullscreen();
+  const mode = choice('mode'), difficulty = choice('difficulty');
+  save('mode', mode);
+  save('difficulty', difficulty);
+  run = { mode, difficulty, day: mode === 'DAILY' ? dailyDate() : null };
+  run.best = best(run);
+  begin(() => start(mode, difficulty, run.best, practice));
+}
+
+function resumePlay() {
+  guardBack();
+  enter('running');
+  if (PORTRAIT_PHONE.matches) return pause();
+  requestAnimationFrame(loop);
+}
+
+let countdown = 0; // timer id
+
+/** 3-2-1 before play continues, like the desktop game. */
+function countDown() {
+  enter('countdown');
+  const steps = ['3', '2', '1', '开始！'];
+  const step = () => {
+    if (!steps.length) return resumePlay();
+    const text = steps.shift();
+    $('count').textContent = text;
+    playSound(steps.length ? 'count' : 'go');
+    countdown = setTimeout(step, steps.length ? 800 : 500);
+  };
+  step();
+}
+
+function pause() {
+  if (state !== 'running' && state !== 'countdown') return;
+  clearTimeout(countdown);
+  $('paused-text').textContent = isPractising() ? '教程进行中' : `${score()} 分 · ${distance()} 米`;
+  enter('paused', 'resume');
+}
+
+function crash() {
+  if (state !== 'running') return;
+  enter('crashed');
+  // A short freeze shows what was hit, and keeps a late tap off the buttons.
+  setTimeout(() => {
+    if (canCapsuleRevive() || canCoinRevive()) askRevive();
+    else finish();
+  }, 600);
+}
+
+function askRevive() {
+  const cost = coinReviveCost();
+  $('revive-text').textContent = `${score()} 分 · ${distance()} 米 · 有 ${coins()} 金币`;
+  $('revive-capsule').hidden = !canCapsuleRevive();
+  $('revive-capsule').textContent = `用胶囊（有 ${capsules()} 个）`;
+  $('revive-coins').hidden = !canCoinRevive();
+  $('revive-coins').textContent = `用 ${cost} 金币`;
+  enter('revive', canCapsuleRevive() ? 'revive-capsule' : 'revive-coins');
+}
+
+function useRevive(capsule) {
+  if (state !== 'revive' || !revive(capsule)) return;
+  showHud();
+  countDown();
+}
+
+function finish() {
+  const points = score(), record = points > run.best;
+  if (record) {
+    run.best = points;
+    save(bestKey(run), { day: run.day, score: points });
+    playSound('win');
+  }
+  $('over-title').textContent = record ? '新的最高分！' : '这局结束了';
+  $('over-score').textContent = points + ' 分';
+  $('over-detail').textContent = `${distance()} 米 · ${seconds()} 秒 · 完成 ${missionsDone()} 个任务`
+    + (record ? '' : ` · 最高 ${run.best} 分`);
+  $('copy-note').textContent = '点「复制成绩」，发到群里和同学比一比。';
+  $('copy-text').hidden = true;
+  enter('over', 'again');
+}
+
+/** What the copy button puts on the clipboard; nothing is ever sent anywhere by the page. */
+function resultText() {
+  return `YCOM 跑酷 · ${MODES[run.mode]}${run.day ? ' ' + run.day : ''} · ${DIFFICULTIES[run.difficulty]}\n`
+    + `${score()} 分 · ${distance()} 米${reviveUsed() ? ' · 用过复活' : ''}\n`
+    + `${device()} · ${framesPerSecond()} 帧/秒 · 画质 ${Math.round(quality.scale * 100)}% · 版本 ${VERSION}`;
+}
+
+async function copyResult() {
+  const text = resultText();
+  try {
+    await navigator.clipboard.writeText(text);
+    $('copy-note').textContent = '已复制，去群里粘贴吧。';
+  } catch {
+    // Plain http pages and some in-app browsers have no clipboard access.
+    $('copy-text').value = text;
+    $('copy-text').hidden = false;
+    $('copy-text').select();
+    $('copy-note').textContent = '请长按下面的文字复制（电脑按 Ctrl+C 或 ⌘C）。';
+  }
+}
+
+// ---- frame loop
+
+function loop(now) {
+  if (state !== 'running') return;
+  const elapsed = last ? now - last : 0;
+  last = now;
+  const started = performance.now(), wasPractising = isPractising();
+  frame(elapsed / 1000);
+  for (let i = 1; i < drawsPerFrame; i++) frame(0);
+  costs.push(performance.now() - started);
+  if (elapsed) {
+    intervals.push(elapsed);
+    watchQuality(elapsed);
+  }
+  showPractice();
+  showHud();
+  if (wasPractising && !isPractising()) {
+    save('practised', true);
+    return countDown();
+  }
+  if (isDead()) return crash();
+  requestAnimationFrame(loop);
+}
+
+const GESTURES = TOUCH ? { MOVE_LEFT: '向左滑', MOVE_RIGHT: '向右滑', JUMP: '向上滑', SLIDE: '向下滑' }
+  : { MOVE_LEFT: '按 ← 或 A', MOVE_RIGHT: '按 → 或 D', JUMP: '按 ↑ 或 W', SLIDE: '按 ↓ 或 S' };
+
+function showPractice() {
+  const active = isPractising(), action = active ? practiceAction() : '';
+  $('practice').hidden = !active;
+  if (!active) return;
+  const key = action ? GESTURES[action] : '很好！';
+  if ($('practice-key').textContent !== key) {
+    $('practice-key').textContent = key;
+    if (!action) playSound('coin');
+  }
+  const text = practiceText(), progress = practiceProgress();
+  if ($('practice-text').textContent !== text) $('practice-text').textContent = text;
+  if ($('practice-progress').textContent !== progress) $('practice-progress').textContent = progress;
+}
+
+function setText(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
+}
+
+let shownMissions = '';
+
+/** Phones only: the numbers in the picture would be about 7 pixels high there. */
+function showHud() {
+  if ($('hud').hidden) return;
+  setText('hud-score', score() + ' 分');
+  setText('hud-distance', distance() + ' 米');
+  setText('hud-coins', '金币 ' + coins());
+  setText('hud-capsules', '胶囊 ' + capsules());
+  // The panel below is 7 to 9 rows high, see HudRenderer.
+  const rows = 7 + (run.best > 0) + (run.mode === 'ENDLESS' || isPractising());
+  $('hud-run').style.minHeight = (88 + (rows - 1) * 40) / 10.8 + '%';
+  const missions = window.missions();
+  if (missions === shownMissions) return;
+  shownMissions = missions;
+  $('hud-missions').replaceChildren(...missions.split('\n').filter(Boolean).map(line => {
+    const [done, description, progress] = line.split('\t'), row = document.createElement('div');
+    row.className = done === '1' ? 'done' : '';
+    row.append(description, Object.assign(document.createElement('span'), { textContent: done === '1' ? '完成' : progress }));
+    return row;
+  }));
+}
+
+// ---- input
+
+const KEYS = { ArrowLeft: 'MOVE_LEFT', KeyA: 'MOVE_LEFT', ArrowRight: 'MOVE_RIGHT', KeyD: 'MOVE_RIGHT',
+  ArrowUp: 'JUMP', KeyW: 'JUMP', Space: 'JUMP', ArrowDown: 'SLIDE', KeyS: 'SLIDE' };
+
+addEventListener('keydown', event => {
+  wakeSound();
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.code === 'KeyP' || event.code === 'Escape') {
+    if (event.repeat) return;
+    if (state === 'paused') countDown();
+    else pause();
+    return;
+  }
+  if (event.code === 'KeyM' && !event.repeat) return toggleMute();
+  if (event.code === 'Space' && !SPACE_PRESSES_BUTTONS.includes(state)) event.preventDefault();
+  const action = KEYS[event.code];
+  if (!action || state !== 'running') return;
+  event.preventDefault();
+  if (!event.repeat) press(action);
+});
+
+// Someone still tapping Space to jump must not spend coins or skip the result after a crash.
+const SPACE_PRESSES_BUTTONS = ['menu', 'paused'];
+addEventListener('keyup', event => {
+  if (event.code === 'Space' && !SPACE_PRESSES_BUTTONS.includes(state)) event.preventDefault();
+});
+
+// The second tap of a double tap must not press a button of the screen that just appeared.
+addEventListener('click', event => {
+  if (performance.now() - entered > 300 || !event.target.closest('.panel')) return;
+  event.preventDefault();
+  event.stopPropagation();
+}, true);
+
+// One swipe is one action, sent as soon as the finger has moved far enough. Swipes may start
+// anywhere, including the empty bars beside the picture where thumbs rest, and fingers may overlap.
+const fingers = new Map();
+addEventListener('pointerdown', event => {
+  wakeSound();
+  // The corner buttons lie where a thumb swipes, so swipes may start on them as well.
+  if (!event.target.closest('.panel, #practice button')) fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+});
+addEventListener('pointermove', event => {
+  const from = fingers.get(event.pointerId);
+  if (!from) return;
+  if (state !== 'running') { // movement during a countdown must not count later
+    from.x = event.clientX;
+    from.y = event.clientY;
+    return;
+  }
+  const dx = event.clientX - from.x, dy = event.clientY - from.y;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+  press(Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'MOVE_LEFT' : 'MOVE_RIGHT') : (dy < 0 ? 'JUMP' : 'SLIDE'));
+  fingers.delete(event.pointerId);
+});
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, event => fingers.delete(event.pointerId));
+addEventListener('contextmenu', event => { if (TOUCH) event.preventDefault(); });
+
+/** A menu left open overnight would name yesterday's map. */
+function refreshMenu() {
+  if (state === 'menu' && !$('options').hidden) describeMode();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else refreshMenu(); });
+addEventListener('focus', refreshMenu);
+addEventListener('blur', pause);
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) pause(); });
+
+/** The first Back button press or edge swipe in a run pauses it; only the next one leaves the page. */
+function guardBack() {
+  if (!history.state?.run) history.pushState({ run: true }, '');
+}
+addEventListener('popstate', pause);
+
+addEventListener('resize', fit);
+PORTRAIT_PHONE.addEventListener?.('change', event => { if (event.matches) pause(); });
+
+const CAN_TURN = !IPAD && !!document.documentElement.requestFullscreen && !!screen.orientation?.lock;
+
+/** Android can hide the browser bars and turn the screen. iPhones cannot; on iPads swiping down would undo it. */
+async function goFullscreen() {
+  if (!TOUCH || !CAN_TURN) return true;
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await screen.orientation.lock('landscape');
+    return true;
+  } catch { return false; }
+}
+
+const OTHER_BROWSER = WECHAT ? '微信里转不动的话，点右上角「…」，选择在浏览器里打开。' : '转不动的话，先关掉手机的方向锁定，或换一个浏览器打开。';
+
+const SPEAKER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/>';
+function showMute() {
+  $('mute').innerHTML = SPEAKER + (sound.muted ? '<path d="M16 9l6 6M22 9l-6 6"/></svg>' : '<path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/></svg>');
+  $('mute').setAttribute('aria-label', sound.muted ? '打开声音' : '关闭声音');
+}
+function toggleMute() {
+  sound.muted = !sound.muted;
+  save('muted', sound.muted);
+  showMute();
+}
+
+$('menu-card').onsubmit = event => { event.preventDefault(); if (state === 'menu') newRun(!load('practised', false)); };
+$('go-practice').onclick = () => newRun(true);
+$('practice-skip').onclick = () => { skipPractice(); save('practised', true); countDown(); };
+$('mute').onclick = event => { toggleMute(); event.currentTarget.blur(); };
+$('pause').onclick = pause;
+$('resume').onclick = countDown;
+$('quit').onclick = () => { if (isPractising()) openMenu(); else finish(); };
+$('revive-capsule').onclick = () => useRevive(true);
+$('revive-coins').onclick = () => useRevive(false);
+$('revive-no').onclick = finish;
+$('again').onclick = () => newRun(false);
+$('back').onclick = openMenu;
+$('copy').onclick = copyResult;
+$('rotate-full').onclick = async () => {
+  if (await goFullscreen()) return;
+  $('rotate-text').textContent = '这里不能自动横屏。' + OTHER_BROWSER;
+  $('rotate-full').hidden = true;
+};
+for (const input of document.querySelectorAll('input[name=mode]')) input.onchange = describeMode;
+
+// ---- start-up
+
+async function loadTexture(key) {
+  const image = new Image();
+  image.src = `assets/${key}.webp?v=${VERSION}`;
+  await image.decode();
+  addImage(key, image, image.naturalWidth, image.naturalHeight);
+}
+
+(async () => {
+  sound.muted = load('muted', false);
+  showMute();
+  if (loadProblem) return; // already explained by index.html
+  let loaded = 0;
+  await Promise.all(TEXTURES.map(async key => {
+    for (let attempt = 1; ; attempt++) {
+      try { await loadTexture(key); break; } catch (error) {
+        if (attempt === 3) throw error;
+        await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+      }
+    }
+    loaded++;
+    if (!loadProblem) $('status').textContent = `正在加载 ${loaded} / ${TEXTURES.length}`;
+  }));
+  attach(canvas, 1);
+  for (const name of ['mode', 'difficulty']) {
+    const saved = document.querySelector(`input[name=${name}][value="${load(name, '')}"]`);
+    if (saved) saved.checked = true;
+  }
+  $('controls-hint').textContent = TOUCH ? '左右滑换道，上滑跳，下滑滑铲。没有声音时，看看手机是否静音。'
+    : '方向键或 WASD 移动，P 暂停，M 静音。';
+  $('rotate-full').hidden = !CAN_TURN;
+  if (WECHAT) $('rotate-text').textContent = OTHER_BROWSER;
+  $('status').hidden = true;
+  $('options').hidden = false;
+  openMenu();
+})().catch(error => {
+  scriptFailed();
+  console.error(error);
+});

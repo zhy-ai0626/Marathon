@@ -1,0 +1,86 @@
+:root { --ink: #1c1a17; --paper: #f6ecd2; --white: #fffaf0; --red: #c8371f; --yellow: #ffd23f; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--ink); color: var(--ink);
+  font: 600 17px/1.5 "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+#stage { position: fixed; inset: 0; margin: auto; aspect-ratio: 16 / 9; width: min(100vw, 177.78vh); width: min(100vw, 177.78dvh); }
+canvas { width: 100%; height: 100%; display: block; }
+
+/* Same places as the panels in HudRenderer, as shares of its 1920x1080 picture. */
+#hud > div { position: absolute; top: 1.9%; background: var(--white); border: 2px solid var(--ink); padding: 3px 8px; line-height: 1.35; overflow: hidden; }
+#hud-run { left: 1%; width: 25.4%; display: grid; align-content: space-evenly; font-size: 15px; font-variant-numeric: tabular-nums; }
+#hud-run strong { font-size: 21px; line-height: 1.15; }
+#hud-missions { right: .8%; width: 29.7%; min-height: 15.7%; display: grid; align-content: space-evenly; font-size: 12px; }
+#hud-missions div { display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
+#hud-missions .done { color: #1d7a3a; }
+
+.panel { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; overflow-y: auto; touch-action: pan-y;
+  background: rgb(28 26 23 / .6); padding: 10px max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left)); }
+#menu { background: linear-gradient(rgb(28 26 23 / .35), rgb(28 26 23 / .35)), url(assets/background.webp?v=1223-a57354) center / cover; }
+.card { background: var(--paper); border: 4px solid var(--ink); box-shadow: 7px 7px 0 var(--ink); padding: 22px 30px;
+  text-align: center; width: min(560px, 100%); }
+h1, h2 { margin: 0 0 6px; line-height: 1.2; }
+h1 { font-size: 38px; }
+h2 { font-size: 28px; }
+p { margin: 6px 0; text-wrap: balance; }
+.score { font-size: 40px; line-height: 1.2; font-weight: 800; font-variant-numeric: tabular-nums; }
+.hint { font-size: 14px; font-weight: 500; }
+.row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 12px 0 8px; }
+
+button { font: inherit; color: var(--ink); min-height: 48px; padding: 8px 20px; border: 3px solid var(--ink); background: var(--white);
+  cursor: pointer; touch-action: manipulation; }
+button.primary { background: var(--yellow); }
+button.small { min-height: 44px; padding: 4px 12px; font-size: 14px; border-width: 2px; }
+button:disabled { opacity: .5; cursor: default; }
+@media (hover: hover) { button:hover:enabled { background: #ffe58a; } }
+button:active:enabled { transform: translate(2px, 2px); }
+:focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
+
+fieldset { border: 0; margin: 8px 0; padding: 0; display: flex; justify-content: center; }
+legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+fieldset label { flex: 1; cursor: pointer; }
+fieldset label + label { margin-left: -3px; }
+fieldset input { position: absolute; opacity: 0; }
+fieldset span { display: grid; place-items: center; min-height: 48px; border: 3px solid var(--ink); background: var(--white); }
+fieldset input:checked + span { background: var(--ink); color: var(--paper); }
+fieldset input:focus-visible + span { outline: 3px solid var(--red); outline-offset: 2px; position: relative; }
+
+#tools { position: fixed; z-index: 3; display: flex; gap: 8px;
+  right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); }
+.tool { width: 48px; height: 48px; padding: 0; background: rgb(246 236 210 / .88); display: grid; place-items: center; }
+.tool svg { width: 24px; height: 24px; }
+
+#practice { position: fixed; z-index: 1; left: 50%; top: max(8px, 3vh); transform: translateX(-50%); width: max-content; max-width: 46vw;
+  display: grid; justify-items: center; gap: 2px; padding: 10px 18px; text-align: center; background: var(--paper); border: 3px solid var(--ink); }
+#practice strong { font-size: 24px; line-height: 1.25; }
+#practice small { font-weight: 500; }
+#practice button { margin-top: 4px; }
+
+#count { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; color: var(--yellow);
+  font-size: min(30vh, 200px); font-weight: 900; -webkit-text-stroke: .06em var(--ink); paint-order: stroke fill; }
+
+#copy-text { width: 100%; font: 500 14px/1.4 inherit; user-select: text; -webkit-user-select: text; resize: none; }
+
+#rotate { display: none; position: fixed; inset: 0; z-index: 4; place-items: center; padding: 20px; background: var(--ink); }
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 600px) { #rotate { display: grid; } }
+
+/* Phones held sideways: about 300 to 400 pixels of height. */
+@media (max-height: 480px) {
+  html, body { font-size: 15px; }
+  .card { padding: 10px 22px; border-width: 3px; box-shadow: 5px 5px 0 var(--ink); }
+  h1 { font-size: 25px; margin-bottom: 2px; }
+  h2 { font-size: 22px; margin-bottom: 2px; }
+  p { margin: 3px 0; }
+  .score { font-size: 28px; }
+  .hint { font-size: 13px; }
+  .row { margin: 6px 0 4px; }
+  button, fieldset span { min-height: 44px; padding-block: 4px; }
+  fieldset { margin: 6px 0; }
+  .tool { width: 44px; height: 44px; }
+  #practice { padding: 5px 12px; }
+  #practice strong { font-size: 18px; }
+  #menu-card { width: min(640px, 100%); }
+  #options { display: grid; grid-template-columns: 1fr 1.3fr; column-gap: 14px; }
+  #options > :not(fieldset) { grid-column: 1 / -1; }
+}
