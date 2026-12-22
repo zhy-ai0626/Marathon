@@ -7,6 +7,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #stage { position: fixed; inset: 0; margin: auto; aspect-ratio: 16 / 9; width: min(100vw, 177.78vh); width: min(100vw, 177.78dvh); }
 canvas { width: 100%; height: 100%; display: block; }
 
+#ascent { position: absolute; inset: 0; }
+
 /* Same places as the panels in HudRenderer, as shares of its 1920x1080 picture. */
 #hud > div { position: absolute; top: 1.9%; background: var(--white); border: 2px solid var(--ink); padding: 3px 8px; line-height: 1.35; overflow: hidden; }
 #hud-run { left: 1%; width: 25.4%; display: grid; align-content: space-evenly; font-size: 15px; font-variant-numeric: tabular-nums; }
@@ -17,7 +19,7 @@ canvas { width: 100%; height: 100%; display: block; }
 
 .panel { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; overflow-y: auto; touch-action: pan-y;
   background: rgb(28 26 23 / .6); padding: 10px max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left)); }
-#menu { background: linear-gradient(rgb(28 26 23 / .35), rgb(28 26 23 / .35)), url(assets/background.webp?v=1223-a83e5d) center / cover; }
+#menu { background: linear-gradient(rgb(28 26 23 / .35), rgb(28 26 23 / .35)), url(assets/background.webp?v=1223-fe3faa) center / cover; }
 .card { background: var(--paper); border: 4px solid var(--ink); box-shadow: 7px 7px 0 var(--ink); padding: 22px 30px;
   text-align: center; width: min(560px, 100%); }
 h1, h2 { margin: 0 0 6px; line-height: 1.2; }

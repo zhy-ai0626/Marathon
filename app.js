@@ -12,7 +12,7 @@ const TOUCH = matchMedia('(pointer: coarse)').matches;
 const PORTRAIT_PHONE = matchMedia('(orientation: portrait) and (pointer: coarse) and (max-width: 600px)');
 const canvas = $('game'), stage = $('stage');
 
-// menu | running | countdown | paused | crashed | revive | over
+// menu | running | countdown | paused | crashed | revive | dying | over
 let state = 'menu';
 let run = null;                 // { mode, difficulty, day, best }
 let last = 0;                   // time of the previous animation frame, 0 after any break
@@ -111,7 +111,7 @@ function device() {
 // ---- screens
 
 /** The music plays through a run, steps back after a crash and is silent in the menu and in a pause. */
-const MUSIC_LEVELS = { running: 1, countdown: 1, crashed: .4, revive: .4, over: .4 };
+const MUSIC_LEVELS = { running: 1, countdown: 1, crashed: .4, revive: .4, dying: .15, over: .4 };
 const PANELS = ['menu', 'paused', 'revive', 'over'];
 
 function enter(next, focus) {
@@ -119,6 +119,7 @@ function enter(next, focus) {
   last = 0;
   entered = performance.now();
   for (const id of PANELS) $(id).hidden = id !== next;
+  if (next !== 'dying') $('ascent').hidden = true;
   $('pause').hidden = next !== 'running' && next !== 'countdown';
   $('count').hidden = next !== 'countdown';
   if (next !== 'running') $('practice').hidden = true;
@@ -197,8 +198,77 @@ function crash() {
   // A short freeze shows what was hit, and keeps a late tap off the buttons.
   setTimeout(() => {
     if (canCapsuleRevive() || canCoinRevive()) askRevive();
-    else finish();
+    else ascend();
   }, 600);
+}
+
+// ---- death animation: the timing, path and texts of the desktop game (PlayingState.drawDeathAnimation),
+// with the runner in place of the desktop picture, which shows a real person.
+
+const ASCENT_SECONDS = 3.5, ASCENT_SKIP_AFTER = 0.5;
+let ascentTime = 0;
+
+function ascend() {
+  enter('dying');
+  ascentTime = 0;
+  const layer = $('ascent');
+  layer.width = canvas.width;
+  layer.height = canvas.height;
+  layer.hidden = false;
+  playSound('ascent');
+  let before = 0;
+  const step = now => {
+    if (state !== 'dying') return;
+    ascentTime += before ? Math.min(.1, (now - before) / 1000) : 0;
+    before = now;
+    if (ascentTime >= ASCENT_SECONDS) return finish();
+    drawAscent(layer.getContext('2d'), layer.width / 1920, ascentTime);
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function skipAscent() {
+  if (state === 'dying' && ascentTime >= ASCENT_SKIP_AFTER) finish();
+}
+
+function drawAscent(g, scale, time) {
+  const t = time / ASCENT_SECONDS, W = 1920, H = 1080;
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  g.clearRect(0, 0, W, H);
+  g.globalAlpha = Math.min(.82, t * 1.6);
+  g.fillStyle = 'rgb(20 0 6)';
+  g.fillRect(0, 0, W, H);
+
+  const ease = 1 - (1 - t) ** 2, y = (.72 - .52 * ease) * H, size = H * .55 * (1 - .25 * t);
+  const alpha = t < .65 ? 1 : Math.max(0, 1 - (t - .65) / .35);
+  g.globalAlpha = alpha * .45;
+  g.fillStyle = 'rgb(255 244 200)';
+  g.beginPath();
+  g.arc(W / 2, y, size * (.62 + .12 * Math.sin(t * Math.PI * 4)), 0, 2 * Math.PI);
+  g.fill();
+  const frames = images.run, side = frames.naturalHeight;
+  g.globalAlpha = alpha;
+  g.save();
+  g.translate(W / 2, y);
+  g.rotate(t * 150 * Math.PI / 180);
+  g.drawImage(frames, Math.floor(time * 14) % 8 * side, 0, side, side, -size / 2, -size / 2, size, size); // still running
+  g.restore();
+
+  const text = (words, height, font, line, stroke, fill) => {
+    g.font = `800 ${font}px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif`;
+    g.lineWidth = line;
+    g.strokeStyle = stroke;
+    g.fillStyle = fill;
+    g.strokeText(words, W / 2, height);
+    g.fillText(words, W / 2, height);
+  };
+  g.textAlign = 'center';
+  g.lineJoin = 'round';
+  g.globalAlpha = Math.max(0, Math.min(1, (t - .3) / .4));
+  text('你跑不过我！', H * .22, 120, 14, 'rgb(110 0 0)', 'rgb(255 215 0)');
+  g.globalAlpha = 1;
+  if (time >= ASCENT_SKIP_AFTER) text(TOUCH ? '点一下跳过' : '按任意键跳过', H * .92, stage.clientWidth < 1000 ? 44 : 30, 6, 'rgb(60 0 0)', 'rgb(255 255 255 / .9)');
 }
 
 function askRevive() {
@@ -330,7 +400,7 @@ const KEYS = { ArrowLeft: 'MOVE_LEFT', KeyA: 'MOVE_LEFT', ArrowRight: 'MOVE_RIGH
 addEventListener('keydown', event => {
   wakeSound();
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.code === 'KeyP' || event.code === 'Escape') {
+  if (state !== 'dying' && (event.code === 'KeyP' || event.code === 'Escape')) {
     if (event.repeat) return;
     if (state === 'paused') countDown();
     else pause();
@@ -339,6 +409,10 @@ addEventListener('keydown', event => {
   if (event.code === 'KeyM' && !event.repeat) return toggleMute();
   if (event.code === 'KeyN' && !event.repeat) return toggleMusic();
   if (event.code === 'Space' && !SPACE_PRESSES_BUTTONS.includes(state)) event.preventDefault();
+  if (state === 'dying' && !event.repeat) {
+    event.preventDefault();
+    return skipAscent();
+  }
   const action = KEYS[event.code];
   if (!action || state !== 'running') return;
   event.preventDefault();
@@ -357,6 +431,8 @@ addEventListener('click', event => {
   event.preventDefault();
   event.stopPropagation();
 }, true);
+
+addEventListener('click', event => { if (!event.target.closest('button')) skipAscent(); });
 
 // One swipe is one action, sent as soon as the finger has moved far enough. Swipes may start
 // anywhere, including the empty bars beside the picture where thumbs rest, and fingers may overlap.
@@ -458,7 +534,7 @@ $('resume').onclick = countDown;
 $('quit').onclick = () => { if (isPractising()) openMenu(); else finish(); };
 $('revive-capsule').onclick = () => useRevive(true);
 $('revive-coins').onclick = () => useRevive(false);
-$('revive-no').onclick = finish;
+$('revive-no').onclick = ascend;
 $('again').onclick = () => newRun(false);
 $('back').onclick = openMenu;
 $('copy').onclick = copyResult;
@@ -471,10 +547,13 @@ for (const input of document.querySelectorAll('input[name=mode]')) input.onchang
 
 // ---- start-up
 
+const images = {}; // the ones this file draws itself
+
 async function loadTexture(key) {
   const image = new Image();
   image.src = `assets/${key}.webp?v=${VERSION}`;
   await image.decode();
+  if (key === 'run') images.run = image;
   addImage(key, image, image.naturalWidth, image.naturalHeight);
 }
 

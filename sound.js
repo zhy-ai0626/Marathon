@@ -80,6 +80,10 @@ const SOUNDS = {
   slide() { hiss(2400, 700, 0.24, 0.9); },
   lane() { tone('triangle', 740, 560, 0.09, 0.48); },
   crash() { hiss(1500, 200, 0.5, 1.5); tone('sawtooth', 330, 80, 0.45, 0.28); },
+  ascent() {
+    [392, 494, 587, 784, 988].forEach((pitch, i) => tone('triangle', pitch, pitch * 1.01, 1.1, 0.16, i * 0.22));
+    tone('sine', 260, 1300, 2.4, 0.16);
+  },
   count() { tone('triangle', 659, 659, 0.14, 0.4); },
   go() { tone('triangle', 1047, 1047, 0.35, 0.4); },
 };
