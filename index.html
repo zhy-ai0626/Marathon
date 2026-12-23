@@ -1,23 +1,30 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-version="1223-26f2de">
+<html lang="zh-CN" data-version="1223-d1e864">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#1c1a17">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#061527">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>YCOM 跑酷 · 试玩版</title>
-<link rel="icon" href="assets/coin.webp?v=1223-26f2de">
-<link rel="stylesheet" href="style.css?v=1223-26f2de">
+<link rel="icon" href="assets/coin.webp?v=1223-d1e864">
+<link rel="preload" href="assets/ascension.wav?v=1223-d1e864" as="fetch" crossorigin>
+<link rel="stylesheet" href="style.css?v=1223-d1e864">
 </head>
 <body>
 <div id="stage">
   <canvas id="game" aria-label="游戏画面"></canvas>
-  <!-- Covers the two panels drawn in the picture where they would be too small to read. -->
-  <div id="hud" hidden>
-    <div id="hud-run"><strong id="hud-score"></strong><span id="hud-distance"></span><span id="hud-coins"></span><span id="hud-capsules"></span></div>
-    <div id="hud-missions"></div>
-  </div>
-  <canvas id="ascent" hidden></canvas>
+</div>
+<canvas id="ascent" aria-label="你跑不过我！" hidden></canvas>
+<!-- Responsive readout replaces the canvas panels on smaller screens. -->
+<div id="hud" hidden>
+  <div id="hud-run"><strong id="hud-score"></strong><span id="hud-distance"></span><span id="hud-coins"></span><span id="hud-capsules"></span></div>
+  <div id="hud-missions"></div>
+</div>
+<div id="pad" role="group" aria-label="跑酷操作">
+  <button data-action="MOVE_LEFT" aria-label="向左换道"><svg viewBox="0 0 24 24"><path d="M21 12H3m8-8-8 8 8 8"/></svg></button>
+  <button data-action="MOVE_RIGHT" aria-label="向右换道"><svg viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></svg></button>
+  <button data-action="SLIDE"><svg viewBox="0 0 24 24"><path d="M12 3v16m-7-7 7 7 7-7M4 22h16"/></svg>滑铲</button>
+  <button data-action="JUMP"><svg viewBox="0 0 24 24"><path d="M12 21V3M4 11l8-8 8 8"/></svg>跳跃</button>
 </div>
 
 <div id="practice" hidden>
@@ -29,43 +36,80 @@
 
 <div id="count" aria-live="assertive" hidden></div>
 
-<div id="tools">
+<div id="tools" hidden>
+  <button id="fullscreen" class="tool" aria-label="全屏" hidden><svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5"/></svg></button>
   <button id="music" class="tool"></button>
   <button id="mute" class="tool"></button>
-  <button id="pause" class="tool" aria-label="暂停" hidden>Ⅱ</button>
+  <button id="pause" class="tool" aria-label="暂停" hidden><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 4v16M16 4v16"/></svg></button>
 </div>
 
 <div class="panel" id="menu">
-  <form class="card" id="menu-card">
-    <h1>YCOM 跑酷</h1>
+  <form id="menu-card">
+    <h1 aria-label="YCOM 跑酷"><svg viewBox="0 0 307 64" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M0 0H24L37 24L50 0H74L48 43V64H26V43Z M86 0H139V18H95V46H139V64H86L73 51V13Z M158 0H205L218 13V51L205 64H158L145 51V13ZM167 18V46H196V18Z M225 64V0H249L266 29L283 0H307V64H286V30L271 55H261L246 30V64Z"/></svg>跑酷</h1>
     <p id="status" role="status">正在加载…</p>
     <div class="row" id="retry" hidden><button type="button" class="primary" onclick="location.reload()">重试</button></div>
     <div id="options" hidden>
-      <fieldset>
-        <legend>模式</legend>
-        <label><input type="radio" name="mode" value="DAILY" checked><span>每日挑战</span></label>
-        <label><input type="radio" name="mode" value="ENDLESS"><span>无尽模式</span></label>
+      <fieldset class="modes">
+        <legend>比赛模式</legend>
+        <label><input type="radio" name="mode" value="ENDLESS" checked><span>无尽模式</span></label>
+        <label><input type="radio" name="mode" value="DAILY"><span>每日挑战</span></label>
       </fieldset>
-      <fieldset>
+      <div class="course" id="map-choice">
+        <label for="map">起始赛道</label>
+        <select id="map"><option value="">随机地图</option></select>
+        <button type="button" id="next-map">下一张</button>
+      </div>
+      <div class="course" id="daily-course" hidden>今日赛道<strong id="daily-map"></strong></div>
+      <div class="description" aria-live="polite">
+        <p id="mode-note"></p>
+        <p id="mode-best"></p>
+      </div>
+      <fieldset class="difficulty">
         <legend>难度</legend>
         <label><input type="radio" name="difficulty" value="EASY"><span>简单</span></label>
         <label><input type="radio" name="difficulty" value="MEDIUM" checked><span>普通</span></label>
         <label><input type="radio" name="difficulty" value="HARD"><span>困难</span></label>
       </fieldset>
-      <p id="mode-note"></p>
-      <label id="map-choice" hidden>起始地图 <select id="map"><option value="">随机</option></select></label>
-      <div class="row">
-        <button type="submit" class="primary" id="go">开始</button>
-        <button type="button" id="go-practice">先练教程</button>
+      <button type="submit" class="primary" id="go">开始奔跑<svg viewBox="0 0 28 24"><path d="m4 4 8 8-8 8m11-16 8 8-8 8"/></svg></button>
+      <div class="actions">
+        <button type="button" data-page="help">玩法</button>
+        <button type="button" data-page="records">本机纪录</button>
+        <button type="button" data-page="settings">设置</button>
+        <button type="button" id="go-practice">新手教程</button>
       </div>
-      <p class="hint" id="controls-hint"></p>
     </div>
   </form>
 </div>
 
+<div class="panel" id="info" hidden>
+  <div class="card">
+    <section id="help" hidden>
+      <h2>玩法</h2>
+      <p id="controls-hint"></p>
+      <p>换道避开路障，跳过矮栏，滑铲穿过高栏。收集金币和胶囊，撞倒后可用来复活。</p>
+      <p>无尽模式还可以免费答题复活。首次答题复活后，新增得分只计入学习纪录。</p>
+    </section>
+    <section id="records" hidden>
+      <h2>本机纪录</h2>
+      <table>
+        <thead><tr><th>难度</th><th>无尽模式</th><th>今日挑战</th></tr></thead>
+        <tbody id="scores"></tbody>
+      </table>
+      <p class="hint" id="study-total"></p>
+    </section>
+    <section id="settings" hidden>
+      <h2>设置</h2>
+      <button id="set-mute">游戏声音<span></span></button>
+      <button id="set-music">背景音乐<span></span></button>
+      <button id="set-full">全屏显示<span></span></button>
+    </section>
+    <button class="primary" id="close-info">返回菜单</button>
+  </div>
+</div>
+
 <div class="panel" id="paused" hidden>
   <div class="card">
-    <h2>暂停</h2>
+    <h2>已暂停</h2>
     <p id="paused-text"></p>
     <div class="row">
       <button class="primary" id="resume">继续</button>
@@ -77,12 +121,15 @@
 <div class="panel" id="revive" hidden>
   <div class="card">
     <h2>继续奔跑？</h2>
-    <p id="revive-text"></p>
+    <div id="revive-text">
+      <div>得分<strong id="revive-score"></strong></div>
+      <div>金币<strong id="revive-balance"></strong></div>
+    </div>
     <div class="row">
-      <button class="primary" id="revive-quiz">答题复活（免费）</button>
+      <button class="primary" id="revive-quiz">答题复活 · 免费，不限次数</button>
       <button class="primary" id="revive-capsule"></button>
       <button class="primary" id="revive-coins"></button>
-      <button id="revive-no">不复活</button>
+      <button id="revive-no">放弃</button>
     </div>
     <p class="hint" id="revive-note"></p>
   </div>
@@ -102,27 +149,33 @@
 </div>
 
 <div class="panel" id="over" hidden>
-  <div class="card">
-    <h2 id="over-title"></h2>
-    <p class="score" id="over-score"></p>
-    <p id="over-detail"></p>
-    <p id="over-quiz"></p>
-    <div class="row">
-      <button class="primary" id="again">再来一局</button>
-      <button id="copy">复制成绩</button>
-      <button id="back">回菜单</button>
+  <div class="results">
+    <div class="summary">
+      <h2 id="over-title">游戏结束</h2>
+      <p id="record"></p>
+      <p id="over-score"></p>
+      <p id="over-detail"></p>
+      <p id="over-stats"></p>
+      <div class="result-actions">
+        <button class="primary" id="again">再跑一次</button>
+        <button id="copy">复制成绩</button>
+        <button id="back">返回菜单</button>
+      </div>
+      <p class="hint" id="copy-note" role="status"></p>
+      <textarea id="copy-text" readonly rows="3" hidden aria-label="成绩文字"></textarea>
     </div>
-    <p class="hint" id="copy-note">点「复制成绩」，发到群里和同学比一比。</p>
-    <textarea id="copy-text" readonly rows="3" hidden aria-label="成绩文字"></textarea>
+    <div class="breakdown">
+      <section id="tasks">
+        <h2>本局任务 <span id="task-total"></span></h2>
+        <div id="task-list"></div>
+      </section>
+      <section id="study" hidden>
+        <h2>学习纪录</h2>
+        <p id="over-quiz"></p>
+      </section>
+    </div>
   </div>
-</div>
-
-<div id="rotate">
-  <div class="card">
-    <h2>请把手机横过来</h2>
-    <p id="rotate-text">转不动的话，先关掉手机的方向锁定。</p>
-    <button class="primary" id="rotate-full" hidden>横屏全屏</button>
-  </div>
+  <footer><strong>YCOM　/　第 12 组制作</strong>奔跑给了我第二次生命。</footer>
 </div>
 
 <noscript>这个游戏需要打开浏览器的 JavaScript。</noscript>
@@ -142,9 +195,9 @@ try {
   showLoadProblem('这个浏览器太旧，打不开游戏。请更新系统或浏览器，或换用新版 Chrome、Edge。');
 }
 </script>
-<script src="sound.js?v=1223-26f2de" onerror="scriptFailed()"></script>
-<script src="music.js?v=1223-26f2de" onerror="scriptFailed()"></script>
-<script src="game.js?v=1223-26f2de" onerror="scriptFailed()"></script>
-<script src="app.js?v=1223-26f2de" onerror="scriptFailed()"></script>
+<script src="sound.js?v=1223-d1e864" onerror="scriptFailed()"></script>
+<script src="music.js?v=1223-d1e864" onerror="scriptFailed()"></script>
+<script src="game.js?v=1223-d1e864" onerror="scriptFailed()"></script>
+<script src="app.js?v=1223-d1e864" onerror="scriptFailed()"></script>
 </body>
 </html>

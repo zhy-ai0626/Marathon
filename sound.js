@@ -1,4 +1,4 @@
-// Every sound is synthesised here, so there are no audio files and no rights to clear.
+// The death clip comes from the desktop game. The other sounds are synthesised here.
 'use strict';
 const sound = { context: null, output: null, limiter: null, muted: false, last: {} };
 
@@ -12,6 +12,7 @@ function wakeSound() {
   if (!sound.context) {
     sound.context = new Context();
     connectSound(sound.context);
+    prepareAscension();
     updateMusic();
   }
   if (sound.context.state !== 'running') sound.context.resume().catch(() => {});
@@ -29,6 +30,42 @@ function connectSound(context) {
   sound.output = context.createGain();
   sound.output.gain.value = 0.8;
   sound.output.connect(limiter).connect(context.destination);
+}
+
+// Loading must never hold up the menu or a run. Retry at the crash if the network failed.
+const ascension = { buffer: null, loading: false, source: null };
+async function prepareAscension() {
+  if (!sound.context || ascension.buffer || ascension.loading) return;
+  ascension.loading = true;
+  try {
+    const response = await fetch(`assets/ascension.wav?v=${VERSION}`);
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    ascension.buffer = await sound.context.decodeAudioData(await response.arrayBuffer());
+  } catch (error) {
+    console.warn('升天音效加载失败', error);
+  } finally {
+    ascension.loading = false;
+  }
+}
+
+function stopAscension() {
+  ascension.source?.stop();
+  ascension.source = null;
+}
+
+function playAscension() {
+  if (!ascension.buffer) return;
+  stopAscension();
+  const source = sound.context.createBufferSource();
+  source.buffer = ascension.buffer;
+  const gain = sound.context.createGain();
+  gain.gain.value = .18; // AudioManager.applyVolumes with the desktop defaults
+  source.connect(gain).connect(sound.limiter);
+  source.onended = () => {
+    if (ascension.source === source) ascension.source = null;
+  };
+  ascension.source = source;
+  source.start();
 }
 
 /** Quick attack, held for the first third, then a fade of 26 dB and a short tail to silence. */
@@ -80,10 +117,7 @@ const SOUNDS = {
   slide() { hiss(2400, 700, 0.24, 0.9); },
   lane() { tone('triangle', 740, 560, 0.09, 0.48); },
   crash() { hiss(1500, 200, 0.5, 1.5); tone('sawtooth', 330, 80, 0.45, 0.28); },
-  ascent() {
-    [392, 494, 587, 784, 988].forEach((pitch, i) => tone('triangle', pitch, pitch * 1.01, 1.1, 0.16, i * 0.22));
-    tone('sine', 260, 1300, 2.4, 0.16);
-  },
+  ascension: playAscension,
   count() { tone('triangle', 659, 659, 0.14, 0.4); },
   go() { tone('triangle', 1047, 1047, 0.35, 0.4); },
 };
