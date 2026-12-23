@@ -19,7 +19,7 @@ canvas { width: 100%; height: 100%; display: block; }
 
 .panel { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; overflow-y: auto; touch-action: pan-y;
   background: rgb(28 26 23 / .6); padding: 10px max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left)); }
-#menu { background: linear-gradient(rgb(28 26 23 / .35), rgb(28 26 23 / .35)), url(assets/background.webp?v=1223-c2b6af) center / cover; }
+#menu { background: linear-gradient(rgb(28 26 23 / .35), rgb(28 26 23 / .35)), url(assets/background.webp?v=1223-26f2de) center / cover; }
 .card { background: var(--paper); border: 4px solid var(--ink); box-shadow: 7px 7px 0 var(--ink); padding: 22px 30px;
   text-align: center; width: min(560px, 100%); }
 h1, h2 { margin: 0 0 6px; line-height: 1.2; }

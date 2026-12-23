@@ -196,6 +196,7 @@ function countDown() {
 function pause() {
   if (state !== 'running' && state !== 'countdown') return;
   clearTimeout(countdown);
+  dropPresses();
   $('paused-text').textContent = isPractising() ? '教程进行中' : `${score()} 分 · ${distance()} 米`;
   enter('paused', 'resume');
 }
