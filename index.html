@@ -1,14 +1,14 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-version="1224-38ee71">
+<html lang="zh-CN" data-version="1224-27cb21">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#061527">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>YCOM 跑酷 · 试玩版</title>
-<link rel="icon" href="assets/coin.webp?v=1224-38ee71">
-<link rel="preload" href="assets/ascension.wav?v=1224-38ee71" as="fetch" crossorigin>
-<link rel="stylesheet" href="style.css?v=1224-38ee71">
+<link rel="icon" href="assets/coin.webp?v=1224-27cb21">
+<link rel="preload" href="assets/ascension.wav?v=1224-27cb21" as="fetch" crossorigin>
+<link rel="stylesheet" href="style.css?v=1224-27cb21">
 </head>
 <body>
 <div id="stage">
@@ -73,6 +73,7 @@
       <button type="submit" class="primary" id="go">开始奔跑<svg viewBox="0 0 28 24"><path d="m4 4 8 8-8 8m11-16 8 8-8 8"/></svg></button>
       <div class="actions">
         <button type="button" data-page="help">玩法</button>
+        <button type="button" data-page="banks">题库</button>
         <button type="button" data-page="records">本机纪录</button>
         <button type="button" data-page="settings">设置</button>
         <button type="button" id="go-practice">新手教程</button>
@@ -87,7 +88,57 @@
       <h2>玩法</h2>
       <p id="controls-hint"></p>
       <p>换道避开路障，跳过矮栏，滑铲穿过高栏。收集金币和胶囊，撞倒后可用来复活。</p>
-      <p>无尽模式还可以免费答题复活。首次答题复活后，新增得分只计入学习纪录。</p>
+      <p>无尽模式还可以免费答题复活。首次答题复活后，新增得分只计入学习纪录。考哪些科目在「题库」里选，也可以导入自己的题。</p>
+    </section>
+    <section id="banks" hidden>
+      <h2>题库</h2>
+      <fieldset id="bank-tabs">
+        <label><input type="radio" name="banks" value="choose" checked><span>选择题库</span></label>
+        <label><input type="radio" name="banks" value="mistakes"><span>错题统计</span></label>
+      </fieldset>
+      <p id="bank-note" role="status"></p>
+      <div id="bank-choose">
+        <div id="bank-list"></div>
+        <label class="bank"><input type="checkbox" id="missed-first"><span>先练错题<small id="missed-count"></small></span></label>
+        <div class="row">
+          <button class="primary" id="open-import">导入题库</button>
+          <button id="open-backup">导出备份</button>
+        </div>
+      </div>
+      <div id="bank-mistakes" hidden>
+        <p id="mistake-total"></p>
+        <div id="weak" hidden><h3>薄弱知识点</h3><div id="weak-list"></div></div>
+        <div id="mistake-list"></div>
+        <button id="more-mistakes" hidden>再显示一些</button>
+      </div>
+    </section>
+    <section id="import" hidden>
+      <h2>导入题库</h2>
+      <p>1. 复制提示词，和你的课件、笔记或习题一起发给 AI。</p>
+      <button id="copy-prompt">复制提示词</button>
+      <p>2. 把 AI 给的结果粘贴到下面，或选择它生成的文件。同学分享的题库和自己的备份也在这里导入。</p>
+      <textarea id="import-text" rows="5" aria-label="题库内容" placeholder="在这里粘贴"></textarea>
+      <input type="file" id="import-file" accept=".json,.txt,application/json,text/plain" hidden>
+      <div class="row">
+        <button id="choose-file">选择文件</button>
+        <button class="primary" id="check-import">检查</button>
+      </div>
+      <p id="import-summary" role="status"></p>
+      <ul id="import-problems" hidden></ul>
+      <div class="row" id="import-actions" hidden>
+        <button id="copy-problems">复制问题给 AI</button>
+        <button class="primary" id="accept-import">确认导入</button>
+      </div>
+    </section>
+    <section id="export" hidden>
+      <h2 id="export-title"></h2>
+      <p id="export-hint"></p>
+      <textarea id="export-text" readonly rows="8" aria-label="文件内容"></textarea>
+      <div class="row">
+        <button id="copy-export">复制</button>
+        <button class="primary" id="save-export">保存成文件</button>
+      </div>
+      <p class="hint" id="export-note" role="status"></p>
     </section>
     <section id="records" hidden>
       <h2>本机纪录</h2>
@@ -195,9 +246,9 @@ try {
   showLoadProblem('这个浏览器太旧，打不开游戏。请更新系统或浏览器，或换用新版 Chrome、Edge。');
 }
 </script>
-<script src="sound.js?v=1224-38ee71" onerror="scriptFailed()"></script>
-<script src="music.js?v=1224-38ee71" onerror="scriptFailed()"></script>
-<script src="game.js?v=1224-38ee71" onerror="scriptFailed()"></script>
-<script src="app.js?v=1224-38ee71" onerror="scriptFailed()"></script>
+<script src="sound.js?v=1224-27cb21" onerror="scriptFailed()"></script>
+<script src="music.js?v=1224-27cb21" onerror="scriptFailed()"></script>
+<script src="game.js?v=1224-27cb21" onerror="scriptFailed()"></script>
+<script src="app.js?v=1224-27cb21" onerror="scriptFailed()"></script>
 </body>
 </html>

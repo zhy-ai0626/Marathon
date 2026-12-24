@@ -1,0 +1,428 @@
+{
+  "format": "ycom-quiz",
+  "version": 1,
+  "id": "kaoyan-math",
+  "title": "考研数学",
+  "questions": [
+    {
+      "id": "ma-001",
+      "subject": "数学",
+      "topic": "高等数学·极限",
+      "difficulty": 1,
+      "stem": "lim(x→0) sin3x / tan5x 等于",
+      "options": [
+        "0",
+        "1",
+        "5/3",
+        "3/5"
+      ],
+      "answer": 3,
+      "explanation": "x→0 时 sin3x~3x，tan5x~5x，等价无穷小代换后比值为 3/5。"
+    },
+    {
+      "id": "ma-002",
+      "subject": "数学",
+      "topic": "高等数学·无穷小",
+      "difficulty": 2,
+      "stem": "当 x→0 时，与 x−sinx 等价的无穷小是",
+      "options": [
+        "x³/3",
+        "x²/2",
+        "x³/6",
+        "x³/2"
+      ],
+      "answer": 2,
+      "explanation": "泰勒展开 sinx = x−x³/6+o(x³)，所以 x−sinx 的主部是 x³/6。"
+    },
+    {
+      "id": "ma-003",
+      "subject": "数学",
+      "topic": "高等数学·极限",
+      "difficulty": 1,
+      "stem": "lim(x→∞) (1+2/x)^(3x) 等于",
+      "options": [
+        "e^(2/3)",
+        "e⁶",
+        "e⁵",
+        "e^(3/2)"
+      ],
+      "answer": 1,
+      "explanation": "化成 [(1+2/x)^(x/2)]⁶，括号内趋于 e，所以极限是 e⁶。"
+    },
+    {
+      "id": "ma-004",
+      "subject": "数学",
+      "topic": "高等数学·导数定义",
+      "difficulty": 2,
+      "stem": "函数 f(x)=x|x| 在 x=0 处",
+      "options": [
+        "连续，但左右导数不等",
+        "可导，且导数为 0",
+        "有定义，但不连续",
+        "可导，且导数为 1"
+      ],
+      "answer": 1,
+      "explanation": "由定义，f′(0)=lim(h→0) h|h|/h = lim |h| = 0，左右极限一致，故可导。"
+    },
+    {
+      "id": "ma-005",
+      "subject": "数学",
+      "topic": "高等数学·导数计算",
+      "difficulty": 2,
+      "stem": "设 y=x^x（x>0），则 y′(1) 等于",
+      "options": [
+        "0",
+        "2",
+        "1",
+        "e"
+      ],
+      "answer": 2,
+      "explanation": "取对数求导得 y′=x^x(lnx+1)，代入 x=1 得 1×(0+1)=1。"
+    },
+    {
+      "id": "ma-006",
+      "subject": "数学",
+      "topic": "高等数学·拐点",
+      "difficulty": 1,
+      "stem": "曲线 y=x³−3x²+2 的拐点是",
+      "options": [
+        "(0, 2)",
+        "(1, 0)",
+        "(2, −2)",
+        "(3, 2)"
+      ],
+      "answer": 1,
+      "explanation": "y″=6x−6 在 x=1 处为 0 且两侧变号，又 y(1)=0；x=0 和 2 是极值点。"
+    },
+    {
+      "id": "ma-007",
+      "subject": "数学",
+      "topic": "高等数学·不定积分",
+      "difficulty": 1,
+      "stem": "不定积分 ∫lnx dx 等于",
+      "options": [
+        "x·lnx − x + C",
+        "(lnx)²/2 + C",
+        "x·lnx + x + C",
+        "1/x + C"
+      ],
+      "answer": 0,
+      "explanation": "分部积分：∫lnx dx = x·lnx − ∫x·(1/x)dx = x·lnx − x + C。"
+    },
+    {
+      "id": "ma-008",
+      "subject": "数学",
+      "topic": "高等数学·定积分",
+      "difficulty": 1,
+      "stem": "定积分 ∫(−1→1) (x³cosx + x²) dx 等于",
+      "options": [
+        "4/3",
+        "0",
+        "2/3",
+        "1/3"
+      ],
+      "answer": 2,
+      "explanation": "x³cosx 是奇函数，在对称区间上积分为 0；x² 的积分为 2×1/3=2/3。"
+    },
+    {
+      "id": "ma-009",
+      "subject": "数学",
+      "topic": "高等数学·变限积分",
+      "difficulty": 2,
+      "stem": "设 F(x)=∫(0→x²) √(1+t) dt，则 F′(x) 等于",
+      "options": [
+        "√(1+x²)",
+        "2x√(1+x²)",
+        "2x√(1+x²) − 1",
+        "x²√(1+x²)"
+      ],
+      "answer": 1,
+      "explanation": "变上限求导：被积函数代入上限 x²，再乘上限的导数 2x。"
+    },
+    {
+      "id": "ma-010",
+      "subject": "数学",
+      "topic": "高等数学·反常积分",
+      "difficulty": 2,
+      "stem": "下列反常积分中收敛的是",
+      "options": [
+        "∫(0→1) dx/(x√x)",
+        "∫(1→+∞) dx/x²",
+        "∫(1→+∞) dx/√x",
+        "∫(1→+∞) dx/x"
+      ],
+      "answer": 1,
+      "explanation": "无穷区间上 1/x^p 当 p>1 时收敛，这里 p=2；在 0 点附近则要求 p<1。"
+    },
+    {
+      "id": "ma-011",
+      "subject": "数学",
+      "topic": "高等数学·偏导数",
+      "difficulty": 1,
+      "stem": "设 z=x²y+e^(xy)，则 ∂z/∂x 在点 (1,1) 的值为",
+      "options": [
+        "2+e",
+        "1+e",
+        "2+2e",
+        "1+2e"
+      ],
+      "answer": 0,
+      "explanation": "把 y 看作常数，∂z/∂x=2xy+y·e^(xy)，代入 (1,1) 得 2+e。"
+    },
+    {
+      "id": "ma-012",
+      "subject": "数学",
+      "topic": "高等数学·微分方程",
+      "difficulty": 1,
+      "stem": "微分方程 y″−3y′+2y=0 的通解是",
+      "options": [
+        "C₁cosx + C₂sin2x",
+        "C₁e^x + C₂e^(2x)",
+        "(C₁+C₂x)e^x",
+        "C₁e^(−x) + C₂e^(−2x)"
+      ],
+      "answer": 1,
+      "explanation": "特征方程 r²−3r+2=0 的根为 1 和 2，是两个不等实根，通解为两个指数的组合。"
+    },
+    {
+      "id": "ma-013",
+      "subject": "数学",
+      "topic": "高等数学·微分方程",
+      "difficulty": 2,
+      "stem": "设 y′+2y=4，y(0)=0，则 lim(x→+∞) y(x) 等于",
+      "options": [
+        "0",
+        "4",
+        "2",
+        "1/2"
+      ],
+      "answer": 2,
+      "explanation": "解得 y=2−2e^(−2x)，x→+∞ 时指数项趋于 0，所以 y 趋于 2。"
+    },
+    {
+      "id": "ma-014",
+      "subject": "数学",
+      "topic": "高等数学·二重积分",
+      "difficulty": 2,
+      "stem": "交换积分次序：∫(0→1)dx ∫(x→1) f(x,y)dy 等于",
+      "options": [
+        "∫(0→1)dy ∫(1→y) f dx",
+        "∫(0→1)dy ∫(0→1) f dx",
+        "∫(0→1)dy ∫(y→1) f dx",
+        "∫(0→1)dy ∫(0→y) f dx"
+      ],
+      "answer": 3,
+      "explanation": "积分区域是 0≤x≤y≤1；先对 x 积分时，固定 y，x 从 0 变到 y。"
+    },
+    {
+      "id": "ma-015",
+      "subject": "数学",
+      "topic": "高等数学·无穷级数（数一、数三）",
+      "difficulty": 2,
+      "stem": "下列级数（n 从 1 开始）中条件收敛的是",
+      "options": [
+        "Σ(−1)ⁿ/√n",
+        "Σ(−1)ⁿ/n²",
+        "Σ(−1)ⁿ/(n√n)",
+        "Σ(−1)ⁿ·n/(n+1)"
+      ],
+      "answer": 0,
+      "explanation": "1/√n 单调趋于 0，由莱布尼茨判别法知交错级数收敛；取绝对值后是 p=1/2 的 p 级数，发散。含 n/(n+1) 的一项不趋于 0，级数发散。"
+    },
+    {
+      "id": "ma-016",
+      "subject": "数学",
+      "topic": "高等数学·定积分定义",
+      "difficulty": 3,
+      "stem": "lim(n→∞) [1/(n+1)+1/(n+2)+…+1/(2n)] 等于",
+      "options": [
+        "π/4",
+        "0",
+        "1/2",
+        "ln2"
+      ],
+      "answer": 3,
+      "explanation": "提出 1/n 得 (1/n)Σ1/(1+k/n)，是 1/(1+x) 在 [0,1] 上的积分，等于 ln2。"
+    },
+    {
+      "id": "la-001",
+      "subject": "数学",
+      "topic": "线性代数·行列式",
+      "difficulty": 2,
+      "stem": "设 A 为 3 阶方阵，|A|=2，则 |2A⁻¹| 等于",
+      "options": [
+        "16",
+        "1",
+        "8",
+        "4"
+      ],
+      "answer": 3,
+      "explanation": "每行都提出一个 2，共 2³=8；又 |A⁻¹|=1/2，所以结果为 8×1/2=4。"
+    },
+    {
+      "id": "la-002",
+      "subject": "数学",
+      "topic": "线性代数·逆矩阵",
+      "difficulty": 1,
+      "stem": "设 A、B 为同阶可逆矩阵，则 (AB)⁻¹ 等于",
+      "options": [
+        "A⁻¹B⁻¹",
+        "BA⁻¹",
+        "B⁻¹A⁻¹",
+        "AB⁻¹"
+      ],
+      "answer": 2,
+      "explanation": "因为 (AB)(B⁻¹A⁻¹)=A(BB⁻¹)A⁻¹=E，乘积求逆要颠倒次序。"
+    },
+    {
+      "id": "la-003",
+      "subject": "数学",
+      "topic": "线性代数·线性方程组",
+      "difficulty": 1,
+      "stem": "设 A 为 5×7 矩阵，秩 r(A)=3，则 Ax=0 的基础解系含几个解向量？",
+      "options": [
+        "3",
+        "2",
+        "4",
+        "5"
+      ],
+      "answer": 2,
+      "explanation": "基础解系的向量个数 = 未知数个数 − 秩 = 7−3 = 4，要用列数而不是行数。"
+    },
+    {
+      "id": "la-004",
+      "subject": "数学",
+      "topic": "线性代数·特征值",
+      "difficulty": 2,
+      "stem": "设 3 阶矩阵 A 的特征值为 1、2、−1，则 |A²+E| 等于",
+      "options": [
+        "20",
+        "10",
+        "8",
+        "5"
+      ],
+      "answer": 0,
+      "explanation": "A²+E 的特征值是 λ²+1，即 2、5、2，行列式等于特征值之积 20。"
+    },
+    {
+      "id": "la-005",
+      "subject": "数学",
+      "topic": "线性代数·线性相关性",
+      "difficulty": 1,
+      "stem": "若向量 (1,0,1)、(0,1,1)、(1,1,t) 线性相关，则 t 等于",
+      "options": [
+        "1",
+        "2",
+        "−1",
+        "0"
+      ],
+      "answer": 1,
+      "explanation": "前两个向量不成比例，第三个须是它们的组合；由前两个分量知系数都是 1，故 t=2。"
+    },
+    {
+      "id": "la-006",
+      "subject": "数学",
+      "topic": "线性代数·二次型",
+      "difficulty": 1,
+      "stem": "二次型 f=x₁²+2x₁x₂+t·x₂² 正定的充要条件是",
+      "options": [
+        "t≥1",
+        "t>0",
+        "t<1",
+        "t>1"
+      ],
+      "answer": 3,
+      "explanation": "配方得 (x₁+x₂)²+(t−1)x₂²，两个平方项系数都为正才正定，即 t>1。"
+    },
+    {
+      "id": "la-007",
+      "subject": "数学",
+      "topic": "线性代数·特征值",
+      "difficulty": 3,
+      "stem": "设 3 阶矩阵 A 满足 A²=A，且 r(A)=2，则 |A+E| 等于",
+      "options": [
+        "4",
+        "2",
+        "8",
+        "3"
+      ],
+      "answer": 0,
+      "explanation": "A 可对角化，特征值为 1、1、0；A+E 的特征值为 2、2、1，行列式为 4。"
+    },
+    {
+      "id": "pr-001",
+      "subject": "数学",
+      "topic": "概率论·事件的概率（数一、数三）",
+      "difficulty": 1,
+      "stem": "设事件 A、B 相互独立，P(A)=0.5，P(B)=0.4，则 P(A∪B) 等于",
+      "options": [
+        "0.9",
+        "0.2",
+        "0.7",
+        "0.3"
+      ],
+      "answer": 2,
+      "explanation": "独立时 P(AB)=0.5×0.4=0.2，加法公式得 0.5+0.4−0.2=0.7。"
+    },
+    {
+      "id": "pr-002",
+      "subject": "数学",
+      "topic": "概率论·正态分布（数一、数三）",
+      "difficulty": 2,
+      "stem": "设 X~N(1,4)（第二个参数为方差），Y=2X+1，则 Y 服从",
+      "options": [
+        "N(3,16)",
+        "N(3,8)",
+        "N(2,16)",
+        "N(3,17)"
+      ],
+      "answer": 0,
+      "explanation": "均值为 2×1+1=3；方差乘以系数的平方，4×2²=16，加常数不改变方差。"
+    },
+    {
+      "id": "pr-003",
+      "subject": "数学",
+      "topic": "概率论·方差的性质（数一、数三）",
+      "difficulty": 1,
+      "stem": "设 X、Y 相互独立，D(X)=2，D(Y)=3，则 D(X−2Y+1) 等于",
+      "options": [
+        "15",
+        "8",
+        "10",
+        "14"
+      ],
+      "answer": 3,
+      "explanation": "独立时方差相加，系数取平方，常数不影响：2+(−2)²×3=14。"
+    },
+    {
+      "id": "pr-004",
+      "subject": "数学",
+      "topic": "概率论·贝叶斯公式（数一、数三）",
+      "difficulty": 2,
+      "stem": "甲、乙两厂供货占 60% 和 40%，次品率为 1% 和 2%。任取一件是次品，它来自乙厂的概率为",
+      "options": [
+        "4/7",
+        "2/3",
+        "3/7",
+        "2/5"
+      ],
+      "answer": 0,
+      "explanation": "次品总概率 0.6×0.01+0.4×0.02=0.014，其中乙厂占 0.008，比值为 4/7。"
+    },
+    {
+      "id": "pr-005",
+      "subject": "数学",
+      "topic": "概率论·泊松分布（数一、数三）",
+      "difficulty": 3,
+      "stem": "设 X 服从泊松分布，且 P(X=1)=P(X=2)，则 E(X²) 等于",
+      "options": [
+        "4",
+        "2",
+        "8",
+        "6"
+      ],
+      "answer": 3,
+      "explanation": "由 λ=λ²/2 得 λ=2；E(X²)=D(X)+[E(X)]²=2+4=6。"
+    }
+  ]
+}

@@ -1,0 +1,368 @@
+{
+  "format": "ycom-quiz",
+  "version": 1,
+  "id": "kaoyan-english",
+  "title": "考研英语",
+  "questions": [
+    {
+      "id": "en-001",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 2,
+      "stem": "The witness's account was so ____ that even the most sceptical juror believed every word.",
+      "options": [
+        "credulous",
+        "redundant",
+        "ambiguous",
+        "credible"
+      ],
+      "answer": 3,
+      "explanation": "credible 意为“可信的”，与陪审员全都相信呼应；credulous 是“轻信的”，形容人。"
+    },
+    {
+      "id": "en-002",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 2,
+      "stem": "Far from solving the housing shortage, the new tax ____ it, leaving even more families without homes.",
+      "options": [
+        "alleviated",
+        "predicted",
+        "clarified",
+        "aggravated"
+      ],
+      "answer": 3,
+      "explanation": "aggravate 意为“加剧”；无家可归的家庭更多，说明问题恶化，alleviate（缓解）相反。"
+    },
+    {
+      "id": "en-003",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 2,
+      "stem": "Because the medicine can cause drowsiness, patients should ____ from driving after taking it.",
+      "options": [
+        "refrain",
+        "prohibit",
+        "restrain",
+        "prevent"
+      ],
+      "answer": 0,
+      "explanation": "refrain from doing 意为“克制不做”，是不及物动词；其余三词须先接宾语再接 from。"
+    },
+    {
+      "id": "en-004",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 2,
+      "stem": "Although both reports reached the same conclusion, their methods were too ____ for the data to be compared.",
+      "options": [
+        "divergent",
+        "compatible",
+        "identical",
+        "familiar"
+      ],
+      "answer": 0,
+      "explanation": "divergent 意为“相异的”；方法差别太大，数据才无法比较，identical 和 compatible 相反。"
+    },
+    {
+      "id": "en-005",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 3,
+      "stem": "The desert looks lifeless at noon, yet after dark it ____ with insects, snakes and small mammals.",
+      "options": [
+        "parts",
+        "dispenses",
+        "teems",
+        "copes"
+      ],
+      "answer": 2,
+      "explanation": "teem with 意为“充满、到处是”，与 lifeless 对比；cope with 应付，part with 割舍。"
+    },
+    {
+      "id": "en-006",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 3,
+      "stem": "The evidence was purely ____: no one had seen the theft, but the stolen ring was found in his drawer.",
+      "options": [
+        "unanimous",
+        "hypothetical",
+        "conclusive",
+        "circumstantial"
+      ],
+      "answer": 3,
+      "explanation": "circumstantial 指“间接的、依情况推断的”；无人目击，只能由戒指的位置推断。"
+    },
+    {
+      "id": "en-007",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 1,
+      "stem": "Her speech was admirably ____; in only three minutes she covered every key point.",
+      "options": [
+        "concise",
+        "hesitant",
+        "lengthy",
+        "confusing"
+      ],
+      "answer": 0,
+      "explanation": "concise 意为“简明的”；三分钟讲完全部要点，正是言简意赅。"
+    },
+    {
+      "id": "en-008",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 1,
+      "stem": "Once a thriving port, the town fell into ____ after the river silted up and ships stopped coming.",
+      "options": [
+        "revival",
+        "expansion",
+        "prosperity",
+        "decline"
+      ],
+      "answer": 3,
+      "explanation": "fall into decline 意为“衰落”；once 暗示今不如昔，船只不来，繁荣不再。"
+    },
+    {
+      "id": "en-009",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 2,
+      "stem": "The firm denied the rumour, but its refusal to answer any questions only ____ public suspicion.",
+      "options": [
+        "relieved",
+        "fuelled",
+        "dispelled",
+        "escaped"
+      ],
+      "answer": 1,
+      "explanation": "fuel 作动词意为“助长”；but 表转折，拒绝回答只会加重怀疑，dispel（消除）相反。"
+    },
+    {
+      "id": "en-010",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 1,
+      "stem": "The contract is deliberately ____ on this point, so each side can read the clause in its own way.",
+      "options": [
+        "ambiguous",
+        "explicit",
+        "exhaustive",
+        "precise"
+      ],
+      "answer": 0,
+      "explanation": "ambiguous 意为“模棱两可的”；双方能各作解释，说明条款含糊。"
+    },
+    {
+      "id": "en-011",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 1,
+      "stem": "The new filter ____ improved the water: harmful bacteria fell by ninety per cent.",
+      "options": [
+        "marginally",
+        "substantially",
+        "reluctantly",
+        "regrettably"
+      ],
+      "answer": 1,
+      "explanation": "substantially 意为“大幅地”，与下降九成对应；marginally 是“略微地”。"
+    },
+    {
+      "id": "en-012",
+      "subject": "英语",
+      "topic": "词汇·语境选词",
+      "difficulty": 1,
+      "stem": "Fearing an embarrassing error, the scientist was ____ to publish until another team had repeated her results.",
+      "options": [
+        "reluctant",
+        "eager",
+        "impatient",
+        "determined"
+      ],
+      "answer": 0,
+      "explanation": "reluctant to do 意为“不愿做”；担心出错，所以在他人重复实验之前不肯发表。"
+    },
+    {
+      "id": "en-013",
+      "subject": "英语",
+      "topic": "语法·倒装",
+      "difficulty": 1,
+      "stem": "Not until the lights went out ____ how dark the countryside could be.",
+      "options": [
+        "we realised",
+        "did we realise",
+        "that we realised",
+        "we did realise"
+      ],
+      "answer": 1,
+      "explanation": "not until 引导的状语置于句首时，主句要部分倒装，助动词 did 提到主语前。"
+    },
+    {
+      "id": "en-014",
+      "subject": "英语",
+      "topic": "语法·虚拟语气",
+      "difficulty": 2,
+      "stem": "Had the bridge been inspected last year, the accident ____.",
+      "options": [
+        "can have been avoided",
+        "had been avoided",
+        "could have been avoided",
+        "will have been avoided"
+      ],
+      "answer": 2,
+      "explanation": "从句省略 if 并倒装，表示与过去事实相反，主句用 could have done 的被动式。"
+    },
+    {
+      "id": "en-015",
+      "subject": "英语",
+      "topic": "语法·虚拟语气",
+      "difficulty": 2,
+      "stem": "The committee recommended that the old library ____ rather than demolished.",
+      "options": [
+        "to be restored",
+        "being restored",
+        "be restored",
+        "having restored"
+      ],
+      "answer": 2,
+      "explanation": "recommend 后的 that 从句用 (should) + 动词原形；图书馆是被修复的，故用 be restored。"
+    },
+    {
+      "id": "en-016",
+      "subject": "英语",
+      "topic": "语法·定语从句",
+      "difficulty": 1,
+      "stem": "She has written six novels, two of ____ have been made into films.",
+      "options": [
+        "that",
+        "them",
+        "what",
+        "which"
+      ],
+      "answer": 3,
+      "explanation": "逗号后无连词，需用关系代词连接从句；介词 of 后指物用 which，不能用 that。"
+    },
+    {
+      "id": "en-017",
+      "subject": "英语",
+      "topic": "语法·非谓语动词",
+      "difficulty": 1,
+      "stem": "____ in plain language, the report was easily understood by readers with no scientific training.",
+      "options": [
+        "Writing",
+        "To write",
+        "Written",
+        "Having written"
+      ],
+      "answer": 2,
+      "explanation": "主语 the report 与 write 是被动关系，所以用过去分词 written 作状语。"
+    },
+    {
+      "id": "en-018",
+      "subject": "英语",
+      "topic": "语法·主谓一致",
+      "difficulty": 1,
+      "stem": "What worries the farmers ____ not the lack of rain but the speed at which the soil is drying out.",
+      "options": [
+        "is",
+        "are",
+        "have been",
+        "being"
+      ],
+      "answer": 0,
+      "explanation": "what 引导的主语从句作主语，表语是单数概念，谓语用单数；being 不能单独作谓语。"
+    },
+    {
+      "id": "en-019",
+      "subject": "英语",
+      "topic": "语法·比较结构",
+      "difficulty": 1,
+      "stem": "The longer the meeting dragged on, ____ the members became.",
+      "options": [
+        "more restless",
+        "the more restless",
+        "the most restless",
+        "so restless"
+      ],
+      "answer": 1,
+      "explanation": "“the + 比较级，the + 比较级”表示“越……越……”，前后两部分都要有 the。"
+    },
+    {
+      "id": "en-020",
+      "subject": "英语",
+      "topic": "语法·强调句",
+      "difficulty": 2,
+      "stem": "It was the editor, not the journalists, ____ responsible for the mistake.",
+      "options": [
+        "who were",
+        "who was",
+        "that were",
+        "which was"
+      ],
+      "answer": 1,
+      "explanation": "强调句中谓语与被强调的 the editor 一致，用单数；指人不用 which。"
+    },
+    {
+      "id": "en-021",
+      "subject": "英语",
+      "topic": "固定搭配",
+      "difficulty": 1,
+      "stem": "The newly found letters ____ light on how the two scientists worked together.",
+      "options": [
+        "made",
+        "brought",
+        "put",
+        "shed"
+      ],
+      "answer": 3,
+      "explanation": "shed light on 是固定搭配，意为“阐明、使人了解”，也可说 throw / cast light on；make、bring、put 不能这样搭配。"
+    },
+    {
+      "id": "en-022",
+      "subject": "英语",
+      "topic": "固定搭配",
+      "difficulty": 1,
+      "stem": "The plan looks good on paper, but we must take local conditions into ____ before we start building.",
+      "options": [
+        "sight",
+        "mind",
+        "account",
+        "notice"
+      ],
+      "answer": 2,
+      "explanation": "take … into account 意为“把……考虑在内”；mind 用于 bear in mind。"
+    },
+    {
+      "id": "en-023",
+      "subject": "英语",
+      "topic": "固定搭配",
+      "difficulty": 2,
+      "stem": "Small bookshops find it hard to ____ with online stores that deliver within a day.",
+      "options": [
+        "hold speed",
+        "make pace",
+        "keep pace",
+        "take step"
+      ],
+      "answer": 2,
+      "explanation": "keep pace with 意为“跟上、与……并驾齐驱”；其余组合都不能与 with 连用表示“跟上”。"
+    },
+    {
+      "id": "en-024",
+      "subject": "英语",
+      "topic": "固定搭配",
+      "difficulty": 2,
+      "stem": "The peace treaty ____ an end to nearly ten years of fighting along the border.",
+      "options": [
+        "came",
+        "put",
+        "ran",
+        "turned"
+      ],
+      "answer": 1,
+      "explanation": "put an end to 意为“结束”，后接宾语；come 只能说 come to an end，不能带宾语。"
+    }
+  ]
+}

@@ -32,7 +32,14 @@ function load(key, fallback) {
   try { return JSON.parse(localStorage.getItem('ycom.' + key)) ?? fallback; } catch { return fallback; }
 }
 function save(key, value) {
-  try { localStorage.setItem('ycom.' + key, JSON.stringify(value)); } catch { unsaved[key] = value; }
+  try {
+    localStorage.setItem('ycom.' + key, JSON.stringify(value));
+    delete unsaved[key];
+    return true;
+  } catch {
+    unsaved[key] = value;
+    return false;
+  }
 }
 function bestKey(r) {
   return 'best.' + (r.mode === 'DAILY' ? 'daily' : 'endless') + '.' + r.difficulty;
@@ -172,10 +179,202 @@ function showRecords() {
   $('study-total').textContent = `累计答对 ${study.correct} 题 · 答题复活最远 ${study.distance} 米`;
 }
 
+let infoPage = '';
+
 function showInfo(page) {
+  infoPage = page;
+  guardBack(); // the back button closes the page, not the game
   for (const section of $('info').querySelectorAll('section')) section.hidden = section.id !== page;
+  $('close-info').textContent = BANK_PAGES.includes(page) ? '返回题库' : '返回菜单';
   if (page === 'records') showRecords();
+  if (page === 'banks') showBanks();
   enter('info', page === 'settings' ? 'set-mute' : 'close-info');
+}
+
+/** Importing and exporting are steps of the bank page. */
+const BANK_PAGES = ['import', 'export'];
+function closeInfo() {
+  if (BANK_PAGES.includes(infoPage)) showInfo('banks');
+  else openMenu();
+}
+
+// ---- question banks: the game keeps them, this page stores and shows them
+
+let banksMissing = false;
+let bankPrompt = ''; // what an AI needs to know to write a bank
+
+function saveStudy() { return save('quizStudy', JSON.parse(savedStudy())); }
+function saveBanks() { return save('quizBanks', JSON.parse(savedBanks())) & saveStudy(); }
+
+function element(tag, text, className) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (className) e.className = className;
+  return e;
+}
+
+function accuracy(asked, wrong) {
+  return Math.round(100 * (asked - wrong) / asked) + '%';
+}
+
+function bankNote(text) { $('bank-note').textContent = text; }
+
+function showBanks(note = '') {
+  const data = JSON.parse(banks());
+  $('bank-list').replaceChildren(...data.banks.map(bank => {
+    const row = element('div', '', 'bank'), label = element('label'), box = element('input'), text = element('span', bank.title);
+    box.type = 'checkbox';
+    box.checked = bank.chosen;
+    box.onchange = () => {
+      const done = chooseBank(bank.id, box.checked);
+      showBanks(!done ? '至少要留一个题库。' : saveStudy() ? '' : NOT_SAVED);
+      [...$('bank-list').querySelectorAll('input')][data.banks.indexOf(bank)].focus();
+    };
+    text.append(element('small', `${bank.questions} 题` + (bank.asked
+      ? ` · 做过 ${bank.done} 题 · 正确率 ${accuracy(bank.asked, bank.wrong)}` : ' · 还没做过')));
+    label.append(box, text);
+    row.append(label);
+    if (bank.own) {
+      const share = element('button', '分享'), remove = element('button', '删除');
+      share.onclick = () => showExport(`分享「${bank.title}」`, '同学在「导入题库」里粘贴这段内容，或选择保存的文件，就能用这份题库。',
+        shareBank(bank.id), bank.title);
+      remove.onclick = () => {
+        // "Keep" takes the place of the button just pressed, so a double click deletes nothing.
+        const sure = element('button', '确定删除'), keep = element('button', '取消');
+        sure.onclick = () => {
+          removeBank(bank.id);
+          showBanks(saveBanks() ? `已删除「${bank.title}」。答题记录还留着，重新导入会接上。` : NOT_SAVED);
+        };
+        keep.onclick = () => showBanks();
+        share.replaceWith(sure);
+        remove.replaceWith(keep);
+        keep.focus();
+      };
+      row.append(share, remove);
+    }
+    return row;
+  }));
+  $('missed-first').checked = data.missedFirst;
+  showMistakes();
+  bankNote(note || (banksMissing ? '有内容没有加载成功，刷新页面再试。' : ''));
+}
+
+const NOT_SAVED = '浏览器没有空间或不允许保存，关掉这个页面后改动会丢失。';
+let mistakesShown = 50;
+
+function showMistakes() {
+  const { topics, questions } = JSON.parse(mistakes()), rows = JSON.parse(banks()).banks;
+  const asked = rows.reduce((sum, row) => sum + row.asked, 0), wrong = rows.reduce((sum, row) => sum + row.wrong, 0);
+  const open = questions.filter(q => q.missed).length;
+  $('missed-count').textContent = open ? `有 ${open} 道错题还没改正，只抽上面选中的题库` : '现在没有要改正的错题';
+  $('mistake-total').textContent = !asked ? '还没有答题记录。跑一局无尽模式，撞倒后选「答题复活」。'
+    : `一共答了 ${asked} 次，正确率 ${accuracy(asked, wrong)}。` + (open ? `还有 ${open} 道错题没改正。` : questions.length ? '错题都改正了。' : '还没有错题。');
+  $('weak').hidden = !topics.length;
+  $('weak-list').replaceChildren(...topics.slice(0, 8).map(topic => {
+    const row = element('div', topic.name);
+    row.append(element('small', `答错 ${topic.wrong} / ${topic.asked} 次`));
+    return row;
+  }));
+  $('mistake-list').replaceChildren(...questions.slice(0, mistakesShown).map(q => {
+    const row = element('details'), summary = element('summary', q.stem), answer = element('p', '答案：');
+    const day = q.lastWrong ? ' · 最近答错 ' + new Date(q.lastWrong).toLocaleDateString('zh-CN') : '';
+    summary.append(element('small', `${q.missed ? '没改正' : '已改正'} · 答错 ${q.wrong} / ${q.asked} 次${day}`, q.missed ? 'missed' : ''));
+    answer.append(element('strong', q.answer));
+    row.append(summary, answer, element('p', q.explanation));
+    return row;
+  }));
+  $('more-mistakes').hidden = questions.length <= mistakesShown;
+}
+
+function showBankTab() {
+  const mistakesTab = choice('banks') === 'mistakes';
+  $('bank-choose').hidden = mistakesTab;
+  $('bank-mistakes').hidden = !mistakesTab;
+  bankNote('');
+}
+
+/** Copies, or says no: plain http pages and some in-app browsers have no clipboard access. */
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch { return false; }
+}
+
+let exportName = '';
+
+/** A text to copy or save. Downloads do not work everywhere, WeChat for one, so the text itself is always there. */
+function showExport(title, hint, text, name, type = 'json') {
+  $('export-title').textContent = title;
+  $('export-hint').textContent = hint;
+  $('export-text').value = text;
+  $('export-note').textContent = '';
+  exportName = name.replace(/[\\/:*?"<>|]/g, '_') + '.' + type;
+  showInfo('export');
+}
+
+async function copyExport() {
+  if (await copy($('export-text').value)) $('export-note').textContent = '已复制。';
+  else {
+    $('export-text').focus();
+    $('export-text').select();
+    $('export-note').textContent = '请长按上面的文字复制（电脑按 Ctrl+C 或 ⌘C）。';
+  }
+}
+
+function saveExport() {
+  const link = element('a');
+  link.href = URL.createObjectURL(new Blob([$('export-text').value], { type: exportName.endsWith('.json') ? 'application/json' : 'text/plain' }));
+  link.download = exportName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  $('export-note').textContent = WECHAT ? '微信里可能保存不了文件，请改用「复制」。' : '已保存到浏览器的下载位置。';
+}
+
+function resetImport() {
+  $('copy-problems').textContent = '复制问题给 AI';
+  $('import-summary').textContent = '';
+  $('import-problems').hidden = $('import-actions').hidden = true;
+}
+
+let importProblems = [];
+
+function inspectImport() {
+  resetImport();
+  let result;
+  try { result = JSON.parse(checkImport($('import-text').value)); } catch { result = { error: '这段内容读不了，请让 AI 检查后重新输出' }; }
+  if (result.error) {
+    $('import-summary').textContent = result.error + '。';
+    return;
+  }
+  const names = result.titles.map(title => `「${title}」`).join('、');
+  $('import-summary').textContent = (names ? `${names}：新增 ${result.fresh} 题` : '没有新题库')
+    + (result.replaced ? `，更新 ${result.replaced} 题` : '') + (result.backup ? `，恢复 ${result.answers} 题的答题记录` : '')
+    + (result.problems.length ? `。另有 ${result.problems.length} 处问题，这些题会跳过：` : '。');
+  importProblems = result.problems;
+  $('import-problems').replaceChildren(...importProblems.slice(0, 30).map(problem => element('li', problem)));
+  if (importProblems.length > 30) $('import-problems').append(element('li', `还有 ${importProblems.length - 30} 处，复制后可以看到全部`));
+  $('import-problems').hidden = $('copy-problems').hidden = !importProblems.length;
+  $('import-actions').hidden = false;
+  $('import-actions').scrollIntoView({ block: 'nearest' });
+}
+
+function finishImport() {
+  acceptImport();
+  const saved = saveBanks();
+  $('import-text').value = '';
+  resetImport();
+  document.querySelector('input[name=banks][value=choose]').checked = true;
+  showBankTab();
+  showInfo('banks');
+  bankNote(saved ? '导入成功，已经选上了。' : NOT_SAVED);
+}
+
+/** Notepad on Chinese Windows may still save in GB 18030. */
+async function readFile(file) {
+  if (file.size > 6e7) throw new Error('文件太大，请分成几份导入。');
+  const bytes = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('gb18030').decode(bytes); }
 }
 
 function openMenu() {
@@ -354,10 +553,10 @@ function askRevive() {
 let asking = false;
 
 function showQuestion() {
-  const { phase, topic, stem, options, correct, chosen, explanation } = JSON.parse(question());
+  const { phase, subject, topic, stem, options, correct, chosen, explanation } = JSON.parse(question());
   const right = phase === 'RIGHT';
   asking = phase === 'ASKING';
-  $('quiz-topic').textContent = topic;
+  $('quiz-topic').textContent = topic ? subject + ' · ' + topic : subject;
   $('quiz-stem').textContent = stem;
   $('quiz-options').replaceChildren(...options.map((text, i) => {
     const button = document.createElement('button'), label = document.createElement('span');
@@ -386,7 +585,7 @@ function chooseAnswer(option) {
   if (state !== 'quiz' || !asking) return;
   const before = quizCorrect();
   answerQuiz(option);
-  save('missed', missedQuestions());
+  saveStudy();
   playSound(quizCorrect() > before ? 'win' : 'slide');
   showQuestion();
 }
@@ -451,17 +650,14 @@ function finish() {
 function resultText() {
   return `YCOM 跑酷 · ${MODES[run.mode]}${run.day ? ' ' + run.day.split('|')[0] : ''} · ${DIFFICULTIES[run.difficulty]}\n`
     + `${score()} 分 · ${distance()} 米${reviveUsed() ? ' · 用过复活' : ''}\n`
-    + (quizAnswered() ? `政治题答对 ${quizCorrect()} / ${quizAnswered()} · 答题复活 ${quizRevives()} 次` + (quizRevives() ? ` · 答题复活前 ${rankedScore()} 分` : '') + '\n' : '')
+    + (quizAnswered() ? `答对 ${quizCorrect()} / ${quizAnswered()} 题 · 答题复活 ${quizRevives()} 次` + (quizRevives() ? ` · 答题复活前 ${rankedScore()} 分` : '') + '\n' : '')
     + `${device()} · ${framesPerSecond()} 帧/秒 · 画质 ${Math.round(quality.scale * 100)}% · 版本 ${VERSION}`;
 }
 
 async function copyResult() {
   const text = resultText();
-  try {
-    await navigator.clipboard.writeText(text);
-    $('copy-note').textContent = '已复制，去群里粘贴吧。';
-  } catch {
-    // Plain http pages and some in-app browsers have no clipboard access.
+  if (await copy(text)) $('copy-note').textContent = '已复制，去群里粘贴吧。';
+  else {
     $('copy-text').value = text;
     $('copy-text').hidden = false;
     $('copy-text').select();
@@ -557,7 +753,8 @@ addEventListener('keydown', event => {
     if (!event.repeat) skipAscent();
     return;
   }
-  if (state === 'info' && event.code === 'Escape') return openMenu();
+  if (state === 'info' && event.code === 'Escape') return closeInfo();
+  if (event.target.tagName === 'TEXTAREA' && !event.target.readOnly) return; // typing, not playing
   if (!event.repeat && performance.now() - entered > 300) {
     if (state === 'over' && event.code === 'KeyR') return newRun(false);
     if (state === 'revive') {
@@ -630,7 +827,8 @@ addEventListener('pointermove', event => {
   fingers.delete(event.pointerId);
 });
 for (const type of ['pointerup', 'pointercancel']) addEventListener(type, event => fingers.delete(event.pointerId));
-addEventListener('contextmenu', event => { if (TOUCH) event.preventDefault(); });
+// A long press must still offer to paste into a text field.
+addEventListener('contextmenu', event => { if (TOUCH && event.target.tagName !== 'TEXTAREA') event.preventDefault(); });
 
 /** A menu left open overnight would name yesterday's map. */
 function refreshMenu() {
@@ -654,7 +852,7 @@ document.addEventListener('fullscreenchange', () => { if (!document.fullscreenEl
 function guardBack() {
   if (!history.state?.run) history.pushState({ run: true }, '');
 }
-addEventListener('popstate', () => { if (state === 'quiz') closeQuiz(); else if (state === 'info') openMenu(); else pause(); });
+addEventListener('popstate', () => { if (state === 'quiz') closeQuiz(); else if (state === 'info') closeInfo(); else pause(); });
 
 addEventListener('resize', fit);
 // Fullscreen is optional. Keep the current orientation and the in-browser layout on failure.
@@ -728,12 +926,53 @@ $('again').onclick = () => newRun(false);
 $('back').onclick = openMenu;
 $('copy').onclick = copyResult;
 for (const input of document.querySelectorAll('#options input')) input.onchange = describeMode;
+for (const input of document.querySelectorAll('#bank-tabs input')) input.onchange = showBankTab;
+$('missed-first').onchange = event => {
+  setMissedFirst(event.target.checked);
+  bankNote(saveStudy() ? '' : NOT_SAVED);
+};
+$('more-mistakes').onclick = () => { mistakesShown += 50; showMistakes(); };
+$('open-import').onclick = () => {
+  resetImport();
+  $('copy-prompt').textContent = '复制提示词';
+  $('copy-prompt').disabled = !bankPrompt;
+  showInfo('import');
+};
+$('open-backup').onclick = () => showExport('导出备份', '包含你导入的题库和全部答题记录。换手机或换浏览器时，在「导入题库」里粘贴或选择这个文件就能恢复。',
+  backup(), 'YCOM 题库备份');
+$('copy-prompt').onclick = async () => {
+  if (await copy(bankPrompt)) $('copy-prompt').textContent = '已复制，去发给 AI 吧';
+  else showExport('给 AI 的提示词', '复制下面的文字，和你的资料一起发给 AI。', bankPrompt, 'YCOM 出题提示词', 'txt');
+};
+$('choose-file').onclick = () => $('import-file').click();
+$('import-file').onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = ''; // the same file can be chosen again after a correction
+  if (!file) return;
+  try {
+    $('import-text').value = await readFile(file);
+    inspectImport();
+  } catch (error) {
+    resetImport();
+    $('import-summary').textContent = error.message.startsWith('文件') ? error.message : '文件打不开，请改用粘贴。';
+  }
+};
+$('import-text').oninput = resetImport;
+$('check-import').onclick = inspectImport;
+$('accept-import').onclick = finishImport;
+$('copy-problems').onclick = async () => {
+  const text = '下面这些题不符合要求，请改好后按原来的格式输出，title 保持不变，只要改过的题：\n' + importProblems.join('\n');
+  if (await copy(text)) $('copy-problems').textContent = '已复制';
+  else showExport('要修改的题', '复制下面的文字发给 AI。', text, 'YCOM 要修改的题', 'txt');
+};
+$('copy-export').onclick = copyExport;
+$('save-export').onclick = saveExport;
 $('next-map').onclick = () => {
   const map = $('map');
   map.selectedIndex = map.selectedIndex % (map.options.length - 1) + 1;
 };
 for (const button of document.querySelectorAll('[data-page]')) button.onclick = () => showInfo(button.dataset.page);
-$('close-info').onclick = openMenu;
+$('close-info').onclick = closeInfo;
 $('set-full').onclick = full.onclick;
 $('set-mute').onclick = toggleMute;
 $('set-music').onclick = toggleMusic;
@@ -754,10 +993,51 @@ async function loadTexture(key) {
   addImage(key, image, image.naturalWidth, image.naturalHeight);
 }
 
+async function loadText(name) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(`assets/${name}?v=${VERSION}`);
+      if (!response.ok) throw new Error(name + ': ' + response.status);
+      return await response.text();
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+    }
+  }
+}
+
 async function loadQuestions() {
-  const response = await fetch(`assets/kaoyan-politics.json?v=${VERSION}`);
-  if (!response.ok) throw new Error('questions: ' + response.status);
-  loadQuiz(await response.text(), load('missed', ''));
+  const files = ['kaoyan-politics', 'kaoyan-408', 'kaoyan-math', 'kaoyan-english'].map(name => name + '.json');
+  const loaded = await Promise.allSettled(['bank-prompt.txt', ...files].map(loadText));
+  const [text, ...builtIn] = loaded.map(result => result.value ?? '');
+  bankPrompt = text;
+  // One missing bank is no reason not to run.
+  builtIn.filter(Boolean).forEach(addBuiltInBank);
+  banksMissing = loaded.some(result => result.reason);
+  openSavedDesk();
+}
+
+function openSavedDesk() {
+  openDesk();
+  restore('quizBanks', restoreBanks);
+  // Before 1225 only the ids of missed politics questions were kept.
+  if (!restore('quizStudy', restoreStudy)) restoreMissed(load('missed', ''));
+}
+
+// Another tab has saved: take that over, or the next save here would undo it.
+addEventListener('storage', event => {
+  if (event.key !== 'ycom.quizBanks' && event.key !== 'ycom.quizStudy' || !event.newValue) return;
+  openSavedDesk();
+  if (state === 'info' && infoPage === 'banks') showBanks();
+});
+
+/** Hands a saved text back to the game. A damaged one is set aside, because the next save replaces it. */
+function restore(key, accept) {
+  const saved = load(key, null);
+  if (!saved) return false;
+  if (accept(JSON.stringify(saved))) return true;
+  save(key + '.damaged', saved);
+  return false;
 }
 
 (async () => {
