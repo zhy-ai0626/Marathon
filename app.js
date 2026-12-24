@@ -5,6 +5,7 @@ const TEXTURES = ['background', 'road_texture', 'container_front', 'container_si
   'obs_train', 'obs_jump', 'obs_slide',
   'obs_urban_jump', 'obs_urban_slide', 'obs_urban_block', 'obs_tunnel_jump', 'obs_tunnel_slide', 'obs_tunnel_block',
   'run', 'jump', 'boost', 'slide', 'coin', 'magnet', 'sprite', 'revival', 'treadmill', 'random',
+  'coin_neon', 'coin_subway', 'coin_dunes', 'coin_glacier', 'coin_changan', 'coin_route66', 'coin_campus', 'coin_exam',
   'obs_campus_jump', 'obs_campus_slide', 'obs_campus_block', 'obs_exam_jump', 'obs_exam_slide', 'obs_exam_block',
   'bldg_campus_hall', 'bldg_campus_flametree', 'bldg_campus_palm', 'bldg_campus_lotus', 'bldg_exam_shelf', 'bldg_exam_desk', 'bldg_exam_board',
   'pagoda', 'sakura', 'bldg_torii', 'bldg_castle', 'bldg_lantern', 'bldg_shop', 'bldg_bamboo', 'bldg_pine', 'bldg_kitsune', 'bldg_bell'];
@@ -36,7 +37,7 @@ function save(key, value) {
 function bestKey(r) {
   return 'best.' + (r.mode === 'DAILY' ? 'daily' : 'endless') + '.' + r.difficulty;
 }
-/** Best score of the mode and difficulty; the daily one counts for its own day only. */
+/** Best score of the mode and difficulty; the daily one counts for its own day and rules only. */
 function best(r) {
   const saved = load(bestKey(r), null);
   return saved && saved.day === r.day ? saved.score : 0;
@@ -154,12 +155,12 @@ function describeMode() {
   $('mode-note').textContent = daily
     ? '所有人挑战同一赛道，每天北京时间早上 8 点更新。'
     : '没有终点。每 800 米切换地图，速度与障碍逐步升级。';
-  const points = best({ mode, difficulty, day: daily ? dailyDate() : null });
+  const points = best({ mode, difficulty, day: daily ? dailyCourse() : null });
   $('mode-best').textContent = DIFFICULTIES[difficulty] + ' · ' + (daily ? '今日最高分' : '本机最高分') + '　' + (points || '暂无纪录');
 }
 
 function showRecords() {
-  const day = dailyDate();
+  const day = dailyCourse();
   $('scores').replaceChildren(...Object.entries(DIFFICULTIES).map(([difficulty, label]) => {
     const row = document.createElement('tr');
     row.insertCell().textContent = label;
@@ -198,7 +199,7 @@ function newRun(practice) {
   const mode = choice('mode'), difficulty = choice('difficulty');
   save('mode', mode);
   save('difficulty', difficulty);
-  run = { mode, difficulty, day: mode === 'DAILY' ? dailyDate() : null };
+  run = { mode, difficulty, day: mode === 'DAILY' ? dailyCourse() : null };
   run.best = best(run);
   save('map', $('map').value);
   const names = [...$('map').options].map(option => option.value).filter(Boolean);
@@ -448,7 +449,7 @@ function finish() {
 
 /** What the copy button puts on the clipboard; nothing is ever sent anywhere by the page. */
 function resultText() {
-  return `YCOM 跑酷 · ${MODES[run.mode]}${run.day ? ' ' + run.day : ''} · ${DIFFICULTIES[run.difficulty]}\n`
+  return `YCOM 跑酷 · ${MODES[run.mode]}${run.day ? ' ' + run.day.split('|')[0] : ''} · ${DIFFICULTIES[run.difficulty]}\n`
     + `${score()} 分 · ${distance()} 米${reviveUsed() ? ' · 用过复活' : ''}\n`
     + (quizAnswered() ? `政治题答对 ${quizCorrect()} / ${quizAnswered()} · 答题复活 ${quizRevives()} 次` + (quizRevives() ? ` · 答题复活前 ${rankedScore()} 分` : '') + '\n' : '')
     + `${device()} · ${framesPerSecond()} 帧/秒 · 画质 ${Math.round(quality.scale * 100)}% · 版本 ${VERSION}`;
@@ -787,7 +788,7 @@ async function loadQuestions() {
     $('map').add(new Option(label, name));
   }
   $('map').value = load('map', $('map').options[1].value);
-  if ($('map').selectedIndex < 0) $('map').value = '';
+  if ($('map').selectedIndex < 0) $('map').selectedIndex = 1; // a map that was removed: the classic one
   $('controls-hint').textContent = TOUCH ? '左右滑换道　上滑跳跃　下滑滑铲'
     : '方向键 / WASD 移动　 P 暂停　 N 音乐　 M 静音';
   $('status').hidden = true;

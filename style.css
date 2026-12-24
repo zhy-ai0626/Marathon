@@ -76,7 +76,7 @@ h2 { line-height: 1.25; font-size: 30px; font-weight: 900; }
 #menu::before, #over::before, #info::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background: linear-gradient(90deg, #031425fc, #031425f2 24%, #031425bc 41%, transparent 60%),
-              url(assets/rooftop.webp?v=1223-d1e864) 68% 15% / cover no-repeat, var(--ink);
+              url(assets/rooftop.webp?v=1224-38ee71) 68% 15% / cover no-repeat, var(--ink);
 }
 #menu-card { margin-block: auto; width: clamp(352px, 39vw, 530px); max-width: 100%; }
 h1 {
@@ -167,7 +167,7 @@ body:is([data-screen=dying], [data-screen=over]) #hud { display: none; }
 #revive-capsule:enabled { background: #ffa5c6; }
 #revive button:hover { filter: brightness(1.08); }
 #revive button:focus-visible { outline-color: var(--ink); }
-#over::before, #info::before { background-image: linear-gradient(#0613249c,#0613249c), url(assets/rooftop.webp?v=1223-d1e864); }
+#over::before, #info::before { background-image: linear-gradient(#0613249c,#0613249c), url(assets/rooftop.webp?v=1224-38ee71); }
 #over { padding: var(--top) 7vw calc(var(--bottom) + 36px); }
 .results { width: min(100%, 1500px); margin: auto; display: grid; grid-template-columns: 52% 41%; gap: 7%; align-items: center; }
 .summary { text-align: center; min-width: 0; }
@@ -214,7 +214,7 @@ footer strong { color: var(--lime); }
 
 @media (max-width: 1000px) {
   :root { --side: max(4vw, env(safe-area-inset-left)); }
-  #menu::before { background-image: linear-gradient(90deg,#031222ed,#031222cf 39%,transparent 72%), url(assets/rooftop.webp?v=1223-d1e864); }
+  #menu::before { background-image: linear-gradient(90deg,#031222ed,#031222cf 39%,transparent 72%), url(assets/rooftop.webp?v=1224-38ee71); }
 }
 @media (max-width: 860px) {
   #hud[data-practice] { display: none; }
@@ -281,7 +281,7 @@ footer strong { color: var(--lime); }
   #menu { padding: var(--top) max(4vw, env(safe-area-inset-right)) max(5dvh, var(--bottom)) max(4vw, env(safe-area-inset-left)); }
   #menu::before {
     background: linear-gradient(to bottom, transparent 12%, #04142566 24%, #041425 47%),
-                url(assets/rooftop.webp?v=1223-d1e864) 83% top / auto max(48dvh, 62vw) no-repeat, #041425;
+                url(assets/rooftop.webp?v=1224-38ee71) 83% top / auto max(48dvh, 62vw) no-repeat, #041425;
   }
   #menu-card { width: min(100%, 520px); margin: auto auto 0; }
   h1 { font-size: min(11.6vw, 67px); margin-bottom: 14px; }
@@ -304,7 +304,7 @@ footer strong { color: var(--lime); }
 }
 @media (max-height: 740px) and (max-aspect-ratio: 11/10) {
   #menu { --gap: 7px; --height: 44px; padding-bottom: var(--bottom); }
-  #menu::before { background-size: auto, auto max(35dvh, 57vw); background-image: linear-gradient(transparent 6%,#041425 35%),url(assets/rooftop.webp?v=1223-d1e864); }
+  #menu::before { background-size: auto, auto max(35dvh, 57vw); background-image: linear-gradient(transparent 6%,#041425 35%),url(assets/rooftop.webp?v=1224-38ee71); }
   h1 { font-size: min(11vw, 7vh); margin-bottom: 8px; }
   #options #go { min-height: 50px; }
   legend { margin-bottom: 3px; }
