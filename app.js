@@ -136,7 +136,7 @@ function enter(next, focus) {
   entered = performance.now();
   for (const id of PANELS) $(id).hidden = id !== next;
   if (next !== 'dying') $('ascent').hidden = true;
-  fingers.clear();
+  if (next !== 'running') fingers.clear(); // one put down during the countdown may swipe right after it
   $('tools').hidden = !['running', 'countdown', 'paused'].includes(next);
   $('pause').hidden = next !== 'running' && next !== 'countdown';
   $('count').hidden = next !== 'countdown';
@@ -795,8 +795,12 @@ addEventListener('click', event => {
 
 addEventListener('click', event => { if (!event.target.closest('button')) skipAscent(); });
 
-// One swipe is one action, sent as soon as the finger has moved far enough. Swipes may start
-// anywhere, including the empty bars beside the picture where thumbs rest, and fingers may overlap.
+// A swipe is sent as soon as the finger has moved far enough. A finger that stays down can go on to
+// another direction: moving on in the same one belongs to the same swipe, and a new one has to be longer
+// and clearly along one axis, so a curved swipe or the small rebound at its end does nothing.
+// Swipes may start anywhere, including the empty bars beside the picture where thumbs rest, and
+// fingers may overlap.
+const FIRST_SWIPE = 24, NEXT_SWIPE = 36;
 const fingers = new Map();
 let swipedTool;
 $('tools').addEventListener('click', event => {
@@ -815,16 +819,26 @@ addEventListener('pointerdown', event => {
 addEventListener('pointermove', event => {
   const from = fingers.get(event.pointerId);
   if (!from) return;
+  if (event.pointerType === 'mouse' && !event.buttons) { // released where the page could not see it
+    fingers.delete(event.pointerId);
+    return;
+  }
   if (state !== 'running') { // movement during a countdown must not count later
     from.x = event.clientX;
     from.y = event.clientY;
     return;
   }
   const dx = event.clientX - from.x, dy = event.clientY - from.y;
-  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
-  press(Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'MOVE_LEFT' : 'MOVE_RIGHT') : (dy < 0 ? 'JUMP' : 'SLIDE'));
-  if (from.tool) swipedTool = event.pointerId;
-  fingers.delete(event.pointerId);
+  const far = Math.max(Math.abs(dx), Math.abs(dy)), near = Math.min(Math.abs(dx), Math.abs(dy));
+  const action = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'MOVE_LEFT' : 'MOVE_RIGHT') : (dy < 0 ? 'JUMP' : 'SLIDE');
+  if (action !== from.action) {
+    if (from.action ? far < NEXT_SWIPE || far < 2 * near : far < FIRST_SWIPE) return;
+    press(action);
+    from.action = action;
+    if (from.tool) swipedTool = event.pointerId;
+  }
+  from.x = event.clientX;
+  from.y = event.clientY;
 });
 for (const type of ['pointerup', 'pointercancel']) addEventListener(type, event => fingers.delete(event.pointerId));
 // A long press must still offer to paste into a text field.
@@ -908,8 +922,10 @@ $('practice-skip').onclick = () => { skipPractice(); save('practised', true); co
 $('music').onclick = event => { toggleMusic(); event.currentTarget.blur(); };
 $('mute').onclick = event => { toggleMute(); event.currentTarget.blur(); };
 for (const button of $('pad').querySelectorAll('button')) {
-  button.onclick = () => {
-    if (state === 'running') press(button.dataset.action);
+  // Act on contact: a click comes only when the finger lifts, and not at all while another one is down.
+  button.onpointerdown = event => { if (event.button === 0 && state === 'running') press(button.dataset.action); };
+  button.onclick = event => {
+    if (!event.detail && state === 'running') press(button.dataset.action); // keyboard
     button.blur();
   };
 }
