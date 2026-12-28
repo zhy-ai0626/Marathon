@@ -76,7 +76,7 @@ h2 { line-height: 1.25; font-size: 30px; font-weight: 900; }
 #menu::before, #over::before, #info::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background: linear-gradient(90deg, #031425fc, #031425f2 24%, #031425bc 41%, transparent 60%),
-              url(assets/rooftop.webp?v=1225-f1c1a9) 68% 15% / cover no-repeat, var(--ink);
+              url(assets/rooftop.webp?v=1228-225c37) 68% 15% / cover no-repeat, var(--ink);
 }
 #menu-card { margin-block: auto; width: clamp(352px, 39vw, 530px); max-width: 100%; }
 h1 {
@@ -107,8 +107,8 @@ fieldset input:checked + span { color: var(--lime); background: #24372f; border-
 #next-map { width: 58px; font-size: 14px; }
 .description { font-size: 14px; font-weight: 400; line-height: 1.5; }
 #mode-best, #paused-text { color: var(--muted); }
-.actions { display: flex; gap: 6px; font-size: 14px; }
-.actions button { flex: 1 1 auto; min-width: 44px; white-space: nowrap; }
+.actions { display: flex; gap: 6px; font-size: 14px; flex-wrap: wrap; }
+.actions button { flex: 1 1 28%; min-width: 44px; white-space: nowrap; padding-inline: 8px; }
 #options #go { min-height: 58px; font-size: 21px; font-weight: 900; }
 #go svg { width: 1.2em; stroke-width: 4; stroke-linecap: butt; }
 #help, #settings, #records, #banks, #import, #export { display: grid; gap: 14px; min-width: 0; }
@@ -136,9 +136,31 @@ details p strong { color: var(--lime); }
 #import-summary:empty, #bank-note:empty, #export-note:empty { display: none; }
 #help p { font-weight: 500; text-align: left; }
 #controls-hint, #settings [aria-pressed=true] span, #records th { color: var(--lime); }
+/* Help item lists: icon on the left, name over a short description; two columns on desktop. */
+#help ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+#help li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; text-align: left;
+  background: var(--soft); border: 1px solid var(--edge); border-radius: 8px; }
+#help li img { width: 32px; height: 32px; flex: none; }
+#help li p { display: grid; gap: 2px; min-width: 0; }
+#help li strong { color: var(--lime); }
+#help li span { font-size: 14px; color: var(--muted); font-weight: 500; }
+@media (min-width: 630px) { #help ul { grid-template-columns: 1fr 1fr; } }
+/* Long pages keep the way back in sight. */
+#info .card { overflow: clip; }
+#close-info { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 0 0 6px var(--panel), 0 var(--bottom) 0 6px var(--panel); }
 #settings button { justify-content: space-between; }
 #records table { border-collapse: collapse; }
-#records td, #records th { padding: 10px 0; border-bottom: 1px solid var(--edge); }
+#records td, #records th { padding: 10px 2px; border-bottom: 1px solid var(--edge); }
+#records td, #records th:not(:last-child) { white-space: nowrap; }
+#challenge .card { gap: 12px; }
+#challenge-info { font-size: 18px; font-weight: 800; }
+#challenge-history { color: #ffdf42; }
+#challenge-error { color: #ff9b8a; }
+#challenge-entry { display: grid; gap: 8px; min-width: 0; text-align: left; }
+#challenge-input { width: 100%; min-width: 0; padding: 10px; color: white; background: var(--ink);
+  border: 1px solid var(--edge); border-radius: 8px; font: inherit; font-weight: 500;
+  user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; resize: vertical; }
+#challenge .row button { flex: 1 1 130px; }
 
 /* Keep the three lanes centered. Only the scenery at the edges is cropped in portrait. */
 #stage {
@@ -156,6 +178,29 @@ body:is([data-screen=dying], [data-screen=over]) #hud { display: none; }
 #hud-missions { font-size: 13px; }
 #hud-missions:empty { display: none; }
 #hud-missions div { display: flex; justify-content: space-between; gap: 12px; }
+#hud-missions div.just-done {
+  /* Inset background: highlights never change line spacing or touch neighbouring rows. */
+  color: var(--ink);
+  background: linear-gradient(var(--lime), var(--lime)) 0 2px / 100% calc(100% - 4px) no-repeat;
+  border-radius: 3px;
+  animation: mission-pop .35s ease-out;
+}
+@keyframes mission-pop { from { filter: brightness(1.35); } to { filter: brightness(1); } }
+#hud-flow { white-space: nowrap; }
+#hud-flow.flow-dim { opacity: .45; }
+#hud-flow.flow-full { color: var(--lime); }
+#hud-flow-value { display: inline-block; }
+#hud-flow.flow-bump #hud-flow-value { animation: flow-pop .4s ease-out; }
+@keyframes flow-pop { from { transform: scale(1.35); } to { transform: scale(1); } }
+#hud-cue {
+  /* Below the HUD, and below the in-canvas zone banner when a letterboxed 16:9 stage puts the banner lower (e.g. 4:3 tablets). */
+  position: absolute; top: max(calc(100% + 5px), calc(50dvh - 21.354vw + 2px)); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(calc(100vw - 16px), 520px); padding: 6px 12px;
+  text-align: center; line-height: 1.35; overflow-wrap: anywhere;
+}
+#hud-cue[data-kind=MISSION] { color: var(--lime); }
+#hud-cue[data-kind=SKATEBOARD] { color: #ff947f; }
+#hud-cue[data-kind=FLOW] { color: #73deff; }
 #practice { position: fixed; z-index: 1; left: 50%; top: max(8px, env(safe-area-inset-top)); transform: translateX(-50%);
   width: max-content; max-width: 39vw; display: grid; justify-items: center; gap: 3px; text-align: center; }
 #practice strong { font-size: 22px; }
@@ -190,7 +235,7 @@ body:is([data-screen=dying], [data-screen=over]) #hud { display: none; }
 #revive-capsule:enabled { background: #ffa5c6; }
 #revive button:hover { filter: brightness(1.08); }
 #revive button:focus-visible { outline-color: var(--ink); }
-#over::before, #info::before { background-image: linear-gradient(#0613249c,#0613249c), url(assets/rooftop.webp?v=1225-f1c1a9); }
+#over::before, #info::before { background-image: linear-gradient(#0613249c,#0613249c), url(assets/rooftop.webp?v=1228-225c37); }
 #over { padding: var(--top) 7vw calc(var(--bottom) + 36px); }
 .results { width: min(100%, 1500px); margin: auto; display: grid; grid-template-columns: 52% 41%; gap: 7%; align-items: center; }
 .summary { text-align: center; min-width: 0; }
@@ -206,6 +251,8 @@ body:is([data-screen=dying], [data-screen=over]) #hud { display: none; }
 .result-actions { display: grid; width: min(100%, clamp(240px, 21vw, 390px)); margin: auto; gap: 10px; }
 .result-actions button { border-radius: 0; min-height: clamp(46px, 7.4vh, 78px); font-size: clamp(16px, 1.5vw, 26px); }
 #copy-note:not(:empty) { margin-top: 8px; color: white; }
+#challenge-result { margin-block: 6px 12px; font-weight: 800; }
+#challenge-share-note:not(:empty) { color: var(--muted); }
 .breakdown { display: grid; gap: 16px; min-width: 0; }
 .breakdown section { background: #071a2ef5; padding: clamp(16px, 2.2vw, 34px); border: 1px solid var(--edge); border-radius: 12px; }
 .breakdown h2 { display: flex; justify-content: space-between; font-size: clamp(18px, 2vw, 28px); margin-bottom: 10px; }
@@ -237,7 +284,7 @@ footer strong { color: var(--lime); }
 
 @media (max-width: 1000px) {
   :root { --side: max(4vw, env(safe-area-inset-left)); }
-  #menu::before { background-image: linear-gradient(90deg,#031222ed,#031222cf 39%,transparent 72%), url(assets/rooftop.webp?v=1225-f1c1a9); }
+  #menu::before { background-image: linear-gradient(90deg,#031222ed,#031222cf 39%,transparent 72%), url(assets/rooftop.webp?v=1228-225c37); }
 }
 @media (max-width: 860px) {
   #hud[data-practice] { display: none; }
@@ -250,6 +297,11 @@ footer strong { color: var(--lime); }
   #hud { flex-direction: column; align-items: center; gap: 5px; }
   #hud-run { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-around; }
   #hud-missions { width: min(310px, 100%); }
+  /* Keep the cue below the in-canvas zone banner, which sits at the top of the centered stage. */
+  #hud-cue {
+    position: fixed;
+    top: calc((100dvh - min(92.25vw, 66.375dvh)) / 2 + min(11.1042vw, 7.9896dvh) + 8px);
+  }
   #hud[data-practice] { display: none; }
   #practice { max-width: 96vw; width: 100%; }
 }
@@ -274,6 +326,8 @@ footer strong { color: var(--lime); }
 @media (prefers-reduced-motion: reduce) {
   #count strong { animation: none; }
   button, fieldset span, select { transition: none; }
+  #hud-flow.flow-bump #hud-flow-value { animation: none; color: var(--lime); }
+  #hud-missions div.just-done { animation: none; }
 }
 
 #pad { display: none; }
@@ -304,7 +358,7 @@ footer strong { color: var(--lime); }
   #menu { padding: var(--top) max(4vw, env(safe-area-inset-right)) max(5dvh, var(--bottom)) max(4vw, env(safe-area-inset-left)); }
   #menu::before {
     background: linear-gradient(to bottom, transparent 12%, #04142566 24%, #041425 47%),
-                url(assets/rooftop.webp?v=1225-f1c1a9) 83% top / auto max(48dvh, 62vw) no-repeat, #041425;
+                url(assets/rooftop.webp?v=1228-225c37) 83% top / auto max(48dvh, 62vw) no-repeat, #041425;
   }
   #menu-card { width: min(100%, 520px); margin: auto auto 0; }
   h1 { font-size: min(11.6vw, 67px); margin-bottom: 14px; }
@@ -327,7 +381,7 @@ footer strong { color: var(--lime); }
 }
 @media (max-height: 740px) and (max-aspect-ratio: 11/10) {
   #menu { --gap: 7px; --height: 44px; padding-bottom: var(--bottom); }
-  #menu::before { background-size: auto, auto max(35dvh, 57vw); background-image: linear-gradient(transparent 6%,#041425 35%),url(assets/rooftop.webp?v=1225-f1c1a9); }
+  #menu::before { background-size: auto, auto max(35dvh, 57vw); background-image: linear-gradient(transparent 6%,#041425 35%),url(assets/rooftop.webp?v=1228-225c37); }
   h1 { font-size: min(11vw, 7vh); margin-bottom: 8px; }
   #options #go { min-height: 50px; }
   legend { margin-bottom: 3px; }
@@ -340,6 +394,8 @@ footer strong { color: var(--lime); }
   fieldset span, .course { font-size: 15px; }
   .description, .hint, .actions { font-size: 13px; }
   #options #go { min-height: 46px; font-size: 19px; }
+  #menu-card #options .actions { display: flex; flex-wrap: nowrap; width: max-content; gap: 4px; }
+  #menu-card #options .actions button { flex: 0 0 auto; min-width: 44px; min-height: 44px; padding: 2px 5px; }
   #over { padding: var(--top) var(--right) var(--bottom) var(--side); }
   .results { width: 100%; grid-template-columns: 53% 44%; gap: 3%; }
   #over-title { font-size: 28px; }
@@ -355,7 +411,7 @@ footer strong { color: var(--lime); }
   #task-list div { padding: 4px 0; }
   footer { display: none; }
   #help { gap: 6px; font-size: 14px; }
-  #records td, #records th { padding: 4px 0; }
+  #records td, #records th { padding: 4px 2px; }
   #records, #settings, #banks, #import, #export { gap: 6px; }
   #revive .card { padding: 8px 16px; gap: 6px; }
   #revive .row { gap: 6px; }
@@ -371,5 +427,5 @@ footer strong { color: var(--lime); }
   .course { gap: 4px; }
   .course, legend { font-size: 14px; }
   .actions { gap: 4px; font-size: 13px; }
-  .actions button { padding-inline: 0 !important; }
+  .actions button { padding-inline: 0 !important; flex-basis: 30%; }
 }

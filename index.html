@@ -1,14 +1,14 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-version="1225-f1c1a9">
+<html lang="zh-CN" data-version="1228-225c37">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#061527">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>YCOM 跑酷 · 试玩版</title>
-<link rel="icon" href="assets/coin.webp?v=1225-f1c1a9">
-<link rel="preload" href="assets/ascension.wav?v=1225-f1c1a9" as="fetch" crossorigin>
-<link rel="stylesheet" href="style.css?v=1225-f1c1a9">
+<link rel="icon" href="assets/coin.webp?v=1228-225c37">
+<link rel="preload" href="assets/ascension.wav?v=1228-225c37" as="fetch" crossorigin>
+<link rel="stylesheet" href="style.css?v=1228-225c37">
 </head>
 <body>
 <div id="stage">
@@ -17,8 +17,9 @@
 <canvas id="ascent" aria-label="你跑不过我！" hidden></canvas>
 <!-- Responsive readout replaces the canvas panels on smaller screens. -->
 <div id="hud" hidden>
-  <div id="hud-run"><strong id="hud-score"></strong><span id="hud-distance"></span><span id="hud-coins"></span><span id="hud-capsules"></span></div>
+  <div id="hud-run"><strong id="hud-score"></strong><span id="hud-distance"></span><span id="hud-coins"></span><span id="hud-capsules"></span><span id="hud-flow">连贯 <span id="hud-flow-value">1.0×</span></span></div>
   <div id="hud-missions"></div>
+  <div id="hud-cue" hidden></div>
 </div>
 <div id="pad" role="group" aria-label="跑酷操作">
   <button data-action="MOVE_LEFT" aria-label="向左换道"><svg viewBox="0 0 24 24"><path d="M21 12H3m8-8-8 8 8 8"/></svg></button>
@@ -63,6 +64,7 @@
       <div class="description" aria-live="polite">
         <p id="mode-note"></p>
         <p id="mode-best"></p>
+        <p id="mode-history"></p>
       </div>
       <fieldset class="difficulty">
         <legend>难度</legend>
@@ -77,9 +79,33 @@
         <button type="button" data-page="records">本机纪录</button>
         <button type="button" data-page="settings">设置</button>
         <button type="button" id="go-practice">新手教程</button>
+        <button type="button" id="paste-challenge">粘贴挑战码</button>
       </div>
     </div>
   </form>
+</div>
+
+<div class="panel" id="challenge" hidden>
+  <div class="card">
+    <h2>好友影子挑战</h2>
+    <p id="challenge-info"></p>
+    <p id="challenge-history" class="hint" hidden></p>
+    <p id="challenge-error" role="status"></p>
+    <div id="challenge-entry">
+      <label for="challenge-input">粘贴挑战文字、网址或编码</label>
+      <textarea id="challenge-input" rows="4" maxlength="16384" aria-label="挑战码"
+        placeholder="粘贴好友发来的挑战链接或文字"></textarea>
+      <div class="row">
+        <button type="button" id="challenge-clipboard">读取剪贴板</button>
+        <button type="button" class="primary" id="challenge-parse">解析挑战码</button>
+      </div>
+    </div>
+    <p id="challenge-note" class="hint" role="status"></p>
+    <div class="row">
+      <button type="button" class="primary" id="challenge-accept" disabled>接受挑战</button>
+      <button type="button" id="challenge-back">不了，回菜单</button>
+    </div>
+  </div>
 </div>
 
 <div class="panel" id="info" hidden>
@@ -87,8 +113,28 @@
     <section id="help" hidden>
       <h2>玩法</h2>
       <p id="controls-hint"></p>
+      <p>跳起后马上按下（或下滑）会快速落地并接滑铲；在车顶可以直接向左右跳下。</p>
       <p>换道避开路障，跳过矮栏，滑铲穿过高栏。收集金币和胶囊，撞倒后可用来复活。</p>
       <p>无尽模式还可以免费答题复活。首次答题复活后，新增得分只计入学习纪录。考哪些科目在「题库」里选，也可以导入自己的题。</p>
+      <p>擦身而过、吃金币、最后一刻换道会提高连贯倍率，最高 2.0 倍。</p>
+      <h3>道具</h3>
+      <ul class="goods">
+        <li><img src="assets/coin.webp" alt="" loading="lazy"><p><strong>金币</strong><span>+10 分，外观随地图变化</span></p></li>
+        <li><img src="assets/magnet.webp" alt="" loading="lazy"><p><strong>磁铁</strong><span>吸附近金币</span></p></li>
+        <li><img src="assets/sprite.webp" alt="" loading="lazy"><p><strong>能量饮料</strong><span>加速并撞碎障碍，结束后有短暂无敌</span></p></li>
+        <li><img src="assets/treadmill.webp" alt="" loading="lazy"><p><strong>书本</strong><span>分数翻倍</span></p></li>
+        <li><img src="assets/revival.webp" alt="" loading="lazy"><p><strong>胶囊</strong><span>撞倒后可以复活一次</span></p></li>
+        <li><img src="assets/random.webp" alt="" loading="lazy"><p><strong>随机箱</strong><span>随机获得道具</span></p></li>
+        <li><img src="assets/board.webp" alt="" loading="lazy"><p><strong>滑板</strong><span>20 秒内挡一次撞击，并清空前方障碍</span></p></li>
+      </ul>
+      <h3>障碍</h3>
+      <ul class="blocks">
+        <li><img src="assets/obs_jump.webp" alt="" loading="lazy"><p><strong>低障碍</strong><span>跳过去</span></p></li>
+        <li><img src="assets/obs_slide.webp" alt="" loading="lazy"><p><strong>高障碍</strong><span>滑过去</span></p></li>
+        <li><img src="assets/obs_urban_block.webp" alt="" loading="lazy"><p><strong>路障</strong><span>换道躲开</span></p></li>
+        <li><img src="assets/container_front.webp" alt="" loading="lazy"><p><strong>车厢</strong><span>从坡道跑上车顶，或换道躲开</span></p></li>
+      </ul>
+      <p>滚石、升降路障、检修闸门、灯串等障碍会自己移动，提前换道躲开。</p>
     </section>
     <section id="banks" hidden>
       <h2>题库</h2>
@@ -143,7 +189,7 @@
     <section id="records" hidden>
       <h2>本机纪录</h2>
       <table>
-        <thead><tr><th>难度</th><th>无尽模式</th><th>今日挑战</th></tr></thead>
+        <thead><tr><th>难度</th><th>无尽模式</th><th>今日挑战</th><th>历史规则最高分</th></tr></thead>
         <tbody id="scores"></tbody>
       </table>
       <p class="hint" id="study-total"></p>
@@ -207,12 +253,16 @@
       <p id="over-score"></p>
       <p id="over-detail"></p>
       <p id="over-stats"></p>
+      <p id="challenge-result" hidden></p>
       <div class="result-actions">
         <button class="primary" id="again">再跑一次</button>
+        <button id="copy-challenge">复制挑战链接</button>
+        <button id="normal" hidden>回到普通模式</button>
         <button id="copy">复制成绩</button>
         <button id="back">返回菜单</button>
       </div>
       <p class="hint" id="copy-note" role="status"></p>
+      <p class="hint" id="challenge-share-note" role="status"></p>
       <textarea id="copy-text" readonly rows="3" hidden aria-label="成绩文字"></textarea>
     </div>
     <div class="breakdown">
@@ -246,9 +296,9 @@ try {
   showLoadProblem('这个浏览器太旧，打不开游戏。请更新系统或浏览器，或换用新版 Chrome、Edge。');
 }
 </script>
-<script src="sound.js?v=1225-f1c1a9" onerror="scriptFailed()"></script>
-<script src="music.js?v=1225-f1c1a9" onerror="scriptFailed()"></script>
-<script src="game.js?v=1225-f1c1a9" onerror="scriptFailed()"></script>
-<script src="app.js?v=1225-f1c1a9" onerror="scriptFailed()"></script>
+<script src="sound.js?v=1228-225c37" onerror="scriptFailed()"></script>
+<script src="music.js?v=1228-225c37" onerror="scriptFailed()"></script>
+<script src="game.js?v=1228-225c37" onerror="scriptFailed()"></script>
+<script src="app.js?v=1228-225c37" onerror="scriptFailed()"></script>
 </body>
 </html>

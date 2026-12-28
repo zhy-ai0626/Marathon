@@ -1,15 +1,16 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const VERSION = document.documentElement.dataset.version;
+const ENDLESS_RULES = endlessRulesVersion();
 const TEXTURES = ['background', 'road_texture', 'container_front', 'container_side', 'container_top', 'obs_ramp_tex',
   'obs_train', 'obs_jump', 'obs_slide',
   'obs_urban_jump', 'obs_urban_slide', 'obs_urban_block', 'obs_tunnel_jump', 'obs_tunnel_slide', 'obs_tunnel_block',
-  'run', 'jump', 'boost', 'slide', 'coin', 'magnet', 'sprite', 'revival', 'treadmill', 'random',
+  'run', 'jump', 'boost', 'slide', 'coin', 'magnet', 'sprite', 'revival', 'treadmill', 'random', 'board',
   'coin_neon', 'coin_subway', 'coin_dunes', 'coin_glacier', 'coin_changan', 'coin_route66', 'coin_campus', 'coin_exam',
   'obs_campus_jump', 'obs_campus_slide', 'obs_campus_block', 'obs_exam_jump', 'obs_exam_slide', 'obs_exam_block',
   'bldg_campus_hall', 'bldg_campus_flametree', 'bldg_campus_palm', 'bldg_campus_lotus', 'bldg_exam_shelf', 'bldg_exam_desk', 'bldg_exam_board',
   'pagoda', 'sakura', 'bldg_torii', 'bldg_castle', 'bldg_lantern', 'bldg_shop', 'bldg_bamboo', 'bldg_pine', 'bldg_kitsune', 'bldg_bell'];
-const MODES = { DAILY: '每日挑战', ENDLESS: '无尽模式' };
+const MODES = { DAILY: '每日挑战', ENDLESS: '无尽模式', TARGET_RUN: '目标赛' };
 const DIFFICULTIES = { EASY: '简单', MEDIUM: '普通', HARD: '困难' };
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 const compact = matchMedia('(max-width: 1099px), (max-height: 580px)');
@@ -18,6 +19,8 @@ const canvas = $('game'), stage = $('stage');
 // menu | info | running | countdown | paused | crashed | revive | quiz | dying | over
 let state = 'menu';
 let run = null;                 // { mode, difficulty, day, best }
+let activeChallenge = null;
+let pendingChallenge = null;
 let last = 0;                   // time of the previous animation frame, 0 after any break
 let intervals = [], costs = []; // milliseconds per frame, since the run started
 let entered = 0;                // when the current screen appeared
@@ -42,12 +45,20 @@ function save(key, value) {
   }
 }
 function bestKey(r) {
-  return 'best.' + (r.mode === 'DAILY' ? 'daily' : 'endless') + '.' + r.difficulty;
+  return r.mode === 'DAILY'
+    ? 'best.daily.' + r.difficulty
+    : 'best.' + ENDLESS_RULES + '.' + r.difficulty;
 }
 /** Best score of the mode and difficulty; the daily one counts for its own day and rules only. */
 function best(r) {
   const saved = load(bestKey(r), null);
   return saved && saved.day === r.day ? saved.score : 0;
+}
+/** Read-only legacy endless best, kept on disk but never compared with current-rule scores. */
+function historicalEndlessBest(difficulty) {
+  const legacy = load('best.endless.' + difficulty, null);
+  const points = typeof legacy === 'number' ? legacy : legacy?.score || 0;
+  return Number.isFinite(points) && points > 0 ? points : 0;
 }
 
 // ---- canvas size and automatic quality
@@ -126,7 +137,7 @@ function device() {
 
 /** As on desktop, the death clip plays alone, including its tail on the result screen. */
 const MUSIC_LEVELS = { running: 1, countdown: 1, crashed: .4 };
-const PANELS = ['menu', 'info', 'paused', 'revive', 'quiz', 'over'];
+const PANELS = ['menu', 'challenge', 'info', 'paused', 'revive', 'quiz', 'over'];
 
 function enter(next, focus) {
   state = next;
@@ -164,6 +175,9 @@ function describeMode() {
     : '没有终点。每 800 米切换地图，速度与障碍逐步升级。';
   const points = best({ mode, difficulty, day: daily ? dailyCourse() : null });
   $('mode-best').textContent = DIFFICULTIES[difficulty] + ' · ' + (daily ? '今日最高分' : '本机最高分') + '　' + (points || '暂无纪录');
+  const history = daily ? 0 : historicalEndlessBest(difficulty);
+  $('mode-history').textContent = history ? `历史规则最高分 ${history} 分` : '';
+  $('mode-history').hidden = !history;
 }
 
 function showRecords() {
@@ -173,6 +187,8 @@ function showRecords() {
     row.insertCell().textContent = label;
     row.insertCell().textContent = best({ mode: 'ENDLESS', difficulty, day: null }) || '—';
     row.insertCell().textContent = best({ mode: 'DAILY', difficulty, day }) || '—';
+    const history = historicalEndlessBest(difficulty);
+    row.insertCell().textContent = history || '—';
     return row;
   }));
   const study = load('study', { correct: 0, distance: 0 });
@@ -379,13 +395,126 @@ async function readFile(file) {
 
 function openMenu() {
   run = null;
+  activeChallenge = null;
   $('hud').hidden = true;
   describeMode();
   enter('menu', state === 'menu' ? null : 'go');
+  showPendingChallenge();
+}
+
+const CHALLENGE_PASTE_LIMIT = 16384;
+let displayedChallenge = null;
+
+function challengeNumber(value) {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 0) throw new Error('挑战链接里的数字无效');
+  return number;
+}
+
+function inspectChallengeCode(code) {
+  try {
+    const info = JSON.parse(inspectChallenge(code));
+    if (info.error) return info;
+    if (!Object.prototype.hasOwnProperty.call(MODES, info.mode)
+      || !Object.prototype.hasOwnProperty.call(DIFFICULTIES, info.difficulty)
+      || typeof info.map !== 'string' || !info.map
+      || typeof info.code !== 'string' || !/^[A-Za-z0-9_-]+$/.test(info.code)
+      || info.code.length > 8192
+      || typeof info.dailyDate !== 'string' || info.dailyDate && !/^\d{4}-\d{2}-\d{2}$/.test(info.dailyDate)) {
+      throw new Error('挑战链接内容无效，请重新复制');
+    }
+    return { ...info, score: challengeNumber(info.score), distance: challengeNumber(info.distance),
+      ticks: challengeNumber(info.ticks) };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : '挑战链接内容无效，请重新复制' };
+  }
+}
+
+function renderChallenge(result, allowPaste) {
+  displayedChallenge = result && !result.error ? result : null;
+  $('challenge-info').textContent = displayedChallenge
+    ? `${displayedChallenge.map} · ${MODES[displayedChallenge.mode]} · ${DIFFICULTIES[displayedChallenge.difficulty]} · 追赶 ${displayedChallenge.score.toLocaleString('en-US')} 分 · ${displayedChallenge.distance.toLocaleString('en-US')} 米`
+      + (displayedChallenge.dailyDate ? ` · ${displayedChallenge.dailyDate}` : '')
+    : '';
+  $('challenge-history').textContent = displayedChallenge?.historyLabel || '';
+  $('challenge-history').hidden = !displayedChallenge?.historyLabel;
+  $('challenge-error').textContent = result?.error || '';
+  $('challenge-note').textContent = displayedChallenge ? '接受后从 0 金币、0 胶囊开始，不进入新手教程。' : '';
+  $('challenge-entry').hidden = !allowPaste;
+  $('challenge-accept').disabled = !displayedChallenge;
+  guardBack();
+  enter('challenge', displayedChallenge ? 'challenge-accept' : 'challenge-input');
+}
+
+function showPendingChallenge() {
+  if (!pendingChallenge || state !== 'menu' || $('options').hidden) return;
+  const pending = pendingChallenge;
+  pendingChallenge = null;
+  renderChallenge(pending.result, pending.allowPaste);
+}
+
+function readChallengeHash() {
+  const match = /^#c=([^&]*)/.exec(location.hash);
+  if (!match) return;
+  let result;
+  try {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    result = inspectChallengeCode(match[1]);
+  } catch {
+    result = { error: '挑战链接无法读取，请复制后粘贴重试' };
+  }
+  pendingChallenge = { result, allowPaste: !!result.error };
+  if (['over', 'info', 'challenge'].includes(state)) return openMenu(); // which shows it
+  pause(); // a run is never thrown away; the pause and result pages say that a link is waiting
+  if (state === 'paused') $('paused-text').textContent = pausedText();
+  if (state === 'revive') showReviveNote();
+  showPendingChallenge();
+}
+
+function extractChallengeCode(text) {
+  const input = text.trim();
+  const match = /(?:^|[#&])c=([A-Za-z0-9_-]+)/.exec(input);
+  return match ? match[1] : input;
+}
+
+function parsePastedChallenge() {
+  const text = $('challenge-input').value;
+  if (text.length > CHALLENGE_PASTE_LIMIT) {
+    return renderChallenge({ error: '粘贴内容超过长度上限，请只粘贴挑战链接或编码' }, true);
+  }
+  renderChallenge(inspectChallengeCode(extractChallengeCode(text)), true);
+}
+
+function openChallengePaste() {
+  $('challenge-input').value = '';
+  renderChallenge(null, true);
+  $('challenge-note').textContent = '正在尝试读取剪贴板；没有权限时可直接在上方手动粘贴。';
+  pasteChallengeClipboard();
+}
+
+async function pasteChallengeClipboard() {
+  const before = $('challenge-input').value, shown = displayedChallenge;
+  const changed = () => state !== 'challenge' || $('challenge-input').value !== before || displayedChallenge !== shown;
+  try {
+    const text = await navigator.clipboard.readText();
+    if (changed()) return;
+    if (text.length > CHALLENGE_PASTE_LIMIT) {
+      $('challenge-note').textContent = '剪贴板内容超过长度上限，请手动粘贴挑战链接或编码。';
+      return;
+    }
+    $('challenge-input').value = text;
+    $('challenge-error').textContent = '';
+    $('challenge-note').textContent = text ? '已读取剪贴板，点击「解析挑战码」。' : '剪贴板为空，请手动粘贴。';
+  } catch {
+    if (changed()) return;
+    $('challenge-note').textContent = '浏览器未授权读取剪贴板，请在上方手动粘贴。';
+    $('challenge-input').focus({ preventScroll: true });
+  }
 }
 
 function begin(startRun) {
   stopAscension();
+  resetHudCues();
   startRun();
   fit();
   intervals = [];
@@ -395,6 +524,7 @@ function begin(startRun) {
 
 function newRun(practice) {
   wakeSound();
+  activeChallenge = null;
   const mode = choice('mode'), difficulty = choice('difficulty');
   save('mode', mode);
   save('difficulty', difficulty);
@@ -404,6 +534,41 @@ function newRun(practice) {
   const names = [...$('map').options].map(option => option.value).filter(Boolean);
   const map = $('map').value || names[Math.floor(Math.random() * names.length)];
   begin(() => start(mode, difficulty, run.best, map, practice));
+}
+
+function launchChallenge(link) {
+  const info = inspectChallengeCode(link.code); // again: midnight may have passed since the page showed it
+  if (info.error) throw new Error(info.error);
+  const day = info.mode === 'DAILY' ? `${info.dailyDate}|${info.rulesVersion}` : null;
+  const eligible = info.recordEligible === true;
+  const bestScore = eligible ? best({ mode: info.mode, difficulty: info.difficulty, day }) : 0;
+  run = { mode: info.mode, difficulty: info.difficulty, day, best: bestScore,
+    challenge: true, challengeInfo: info, recordEligible: eligible };
+  activeChallenge = info;
+  stopAscension();
+  resetHudCues();
+  startChallenge(info.code, bestScore);
+  guardBack();
+  fit();
+  intervals = [];
+  costs = [];
+  countDown();
+}
+
+function acceptChallenge() {
+  if (!displayedChallenge || state !== 'challenge') return;
+  try {
+    wakeSound();
+    launchChallenge(displayedChallenge);
+  } catch {
+    renderChallenge({ error: '挑战无法启动，请返回菜单后重新打开链接' }, true);
+  }
+}
+
+function againRun() {
+  if (!run?.challenge || !activeChallenge) return newRun(false);
+  wakeSound();
+  launchChallenge(activeChallenge);
 }
 
 function resumePlay() {
@@ -431,11 +596,17 @@ function countDown() {
   step();
 }
 
+const LINK_WAITING = '收到新的挑战链接，返回菜单后会打开。';
+
+function pausedText() {
+  return (isPractising() ? '教程进行中' : `${score()} 分 · ${distance()} 米`) + (pendingChallenge ? '　' + LINK_WAITING : '');
+}
+
 function pause() {
   if (state !== 'running' && state !== 'countdown') return;
   clearTimeout(countdown);
   dropPresses();
-  $('paused-text').textContent = isPractising() ? '教程进行中' : `${score()} 分 · ${distance()} 米`;
+  $('paused-text').textContent = pausedText();
   $('quit').textContent = isPractising() ? '返回菜单' : '结束本局';
   enter('paused', 'resume');
 }
@@ -534,6 +705,11 @@ function drawAscent(time) {
   }
 }
 
+function showReviveNote() {
+  $('revive-note').textContent = (quizRevives() ? `计入最高分的成绩：${rankedScore()} 分` : '首次答题复活后，新增得分不计入最高分。')
+    + (pendingChallenge ? ' ' + LINK_WAITING : '');
+}
+
 function askRevive() {
   const cost = coinReviveCost();
   $('revive-score').textContent = `${score()} 分 · ${distance()} 米`;
@@ -544,7 +720,7 @@ function askRevive() {
   $('revive-coins').hidden = !canCoinRevive();
   $('revive-coins').textContent = `使用 ${cost} 金币`;
   $('revive-quiz').hidden = $('revive-note').hidden = !canQuizRevive();
-  $('revive-note').textContent = quizRevives() ? `计入最高分的成绩：${rankedScore()} 分` : '首次答题复活后，新增得分不计入最高分。';
+  showReviveNote();
   enter('revive', canQuizRevive() ? 'revive-quiz' : canCapsuleRevive() ? 'revive-capsule' : 'revive-coins');
 }
 
@@ -625,16 +801,22 @@ function useRevive(capsule) {
 
 function finish() {
   const points = rankedScore(), record = points > run.best;
-  if (record) {
+  const eligible = run.recordEligible !== false;
+  const newRecord = eligible && record;
+  if (newRecord) {
     run.best = points;
     save(bestKey(run), { day: run.day, score: points });
     if (state !== 'dying') playSound('win');
   }
-  $('again').textContent = TOUCH ? '再跑一次' : '再跑一次 (R)';
-  $('record').textContent = record ? `新纪录！${points} 分` : '';
+  $('again').textContent = run.challenge ? '再来一局' : TOUCH ? '再跑一次' : '再跑一次 (R)';
+  $('normal').hidden = !run.challenge;
+  $('record').textContent = newRecord ? `新纪录！${points} 分`
+    : eligible ? '' : [run.challengeInfo.historyLabel, '本局不计入任何最高分'].filter(Boolean).join(' · ');
   $('over-score').textContent = '得分：' + score();
-  $('over-detail').textContent = `金币 ${coins()}　|　胶囊 ${capsules()}　|　最高分 ${run.best}`;
+  $('over-detail').textContent = `金币 ${coins()}　|　胶囊 ${capsules()}${eligible ? `　|　最高分 ${run.best}` : ''}`;
   $('over-stats').textContent = `${MODES[run.mode]} · ${DIFFICULTIES[run.difficulty]}　${distance()} 米 · ${seconds()} 秒`;
+  $('challenge-result').hidden = !run.challenge;
+  $('challenge-result').textContent = run.challenge ? '正在算影子的最终成绩…' : '';
   const tasks = missionRows(window.missions());
   $('task-list').replaceChildren(...tasks);
   $('task-total').textContent = missionsDone() + ' / ' + tasks.length;
@@ -642,8 +824,34 @@ function finish() {
   $('study').hidden = !quizAnswered();
   $('over-quiz').textContent = quizAnswered() ? studyRecord() : '';
   $('copy-note').textContent = '';
+  let share;
+  try { share = JSON.parse(makeChallengeLink()); } catch {
+    share = { error: '本局记录无法分享，请重新开始后再试' };
+  }
+  $('copy-challenge').disabled = !!share.error;
+  $('challenge-share-note').textContent = [share.error, pendingChallenge && LINK_WAITING].filter(Boolean).join(' ');
   $('copy-text').hidden = true;
   enter('over', 'again');
+  if (run.challenge) settleShadow(run, points);
+}
+
+/** The player usually falls first: play the rest of the shadow's run in short slices, then compare. */
+function settleShadow(settled, points) {
+  if (run !== settled || state !== 'over') return;
+  const until = performance.now() + 8;
+  while (!finishShadow(30)) if (performance.now() > until) return void setTimeout(settleShadow, 0, settled, points);
+  $('challenge-result').textContent = challengeResultText(points);
+}
+
+function challengeResultText(playerScore) {
+  const opponent = shadowScore();
+  const result = playerScore < opponent
+    ? `你 ${playerScore.toLocaleString('en-US')} 分，影子 ${opponent.toLocaleString('en-US')} 分，还差 ${(opponent - playerScore).toLocaleString('en-US')} 分`
+    : playerScore > opponent
+      ? `你赢了影子 ${(playerScore - opponent).toLocaleString('en-US')} 分`
+      : `你和影子打平，都是 ${playerScore.toLocaleString('en-US')} 分`;
+  // Points after a quiz revive never count, so say why this is not the score shown above.
+  return (quizRevives() ? '按答题复活前的分数比：' : '') + result + (shadowMatchesLink() ? '' : ' · 影子成绩与链接不符');
 }
 
 /** What the copy button puts on the clipboard; nothing is ever sent anywhere by the page. */
@@ -662,6 +870,35 @@ async function copyResult() {
     $('copy-text').hidden = false;
     $('copy-text').select();
     $('copy-note').textContent = '请长按下面的文字复制（电脑按 Ctrl+C 或 ⌘C）。';
+  }
+}
+
+async function copyChallenge() {
+  let link;
+  try { link = JSON.parse(makeChallengeLink()); } catch {
+    $('challenge-share-note').textContent = '本局记录无法分享，请重新开始后再试';
+    return;
+  }
+  if (link.error) {
+    $('copy-challenge').disabled = true;
+    $('challenge-share-note').textContent = link.error;
+    return;
+  }
+  let score;
+  try { score = challengeNumber(link.score); } catch {
+    $('challenge-share-note').textContent = '本局记录里的分数无效，不能生成挑战链接';
+    return;
+  }
+  const url = `${location.origin}${location.pathname}#c=${link.code}`;
+  const text = `YCOM 跑酷：${link.map} · ${DIFFICULTIES[link.difficulty]} · ${score.toLocaleString('en-US')} 分，来追我的影子\n${url}`;
+  $('copy-text').value = text;
+  if (await copy(text)) $('challenge-share-note').textContent = '挑战链接已复制。';
+  else {
+    $('copy-text').value = text;
+    $('copy-text').hidden = false;
+    $('copy-text').focus();
+    $('copy-text').select();
+    $('challenge-share-note').textContent = '请长按下面的文字复制（电脑按 Ctrl+C 或 ⌘C）。';
   }
 }
 
@@ -711,7 +948,35 @@ function setText(id, text) {
   if ($(id).textContent !== text) $(id).textContent = text;
 }
 
+const MISSION_HIGHLIGHT_MS = 2000;
 let shownMissions = '';
+let shownFlowTier = -1;
+let flowBumpTimer = 0;
+let shownCueKind = '', shownCueText = '';
+let shownMissionDone = [];
+const missionHighlightUntil = new Map();
+
+function resetHudCues() {
+  clearTimeout(flowBumpTimer);
+  shownFlowTier = -1;
+  shownCueKind = shownCueText = '';
+  shownMissions = '';
+  shownMissionDone = [];
+  missionHighlightUntil.clear();
+  $('hud-flow').classList.remove('flow-bump', 'flow-dim', 'flow-full');
+  const cue = $('hud-cue');
+  cue.hidden = true;
+  cue.textContent = '';
+  cue.removeAttribute('data-kind');
+}
+
+function formatFlow(value) {
+  return value.toFixed(2).replace(/0$/, '') + '×';
+}
+
+function flowTier(value) {
+  return value >= 2 ? 3 : value >= 1.5 ? 2 : value >= 1.25 ? 1 : 0;
+}
 
 /** Phones only: the numbers in the picture would be about 7 pixels high there. */
 function showHud() {
@@ -720,10 +985,77 @@ function showHud() {
   setText('hud-distance', distance() + ' 米');
   setText('hud-coins', '金币 ' + coins());
   setText('hud-capsules', '胶囊 ' + capsules());
+  showFlow();
+  showCue();
+  showMissions();
+}
+
+function showMissions() {
   const missions = window.missions();
-  if (missions === shownMissions) return;
-  shownMissions = missions;
-  $('hud-missions').replaceChildren(...missionRows(missions));
+  const lines = missions.split('\n').filter(Boolean);
+  const now = performance.now();
+  const done = lines.map(line => line.startsWith('1\t'));
+  for (let i = 0; i < done.length; i++) {
+    if (done[i] && shownMissionDone[i] === false && !isDead()) missionHighlightUntil.set(i, now + MISSION_HIGHLIGHT_MS);
+  }
+  shownMissionDone = done;
+  if (isDead()) missionHighlightUntil.clear();
+  for (const [i, until] of missionHighlightUntil) if (until <= now) missionHighlightUntil.delete(i);
+
+  const container = $('hud-missions');
+  if (missions !== shownMissions) {
+    shownMissions = missions;
+    if (container.children.length !== lines.length) container.replaceChildren(...missionRows(missions));
+    for (let i = 0; i < lines.length; i++) {
+      const [isDone, description, progress] = lines[i].split('\t');
+      const row = container.children[i];
+      row.className = isDone === '1' ? 'done' : '';
+      row.firstChild.nodeValue = description;
+      row.lastChild.textContent = isDone === '1' ? '完成' : progress;
+    }
+  }
+  for (let i = 0; i < container.children.length; i++) {
+    container.children[i].classList.toggle('just-done', (missionHighlightUntil.get(i) ?? 0) > now);
+  }
+}
+
+function showFlow() {
+  const value = flowMultiplier();
+  const tier = flowTier(value);
+  const flow = $('hud-flow');
+  setText('hud-flow-value', formatFlow(value));
+  flow.classList.toggle('flow-dim', tier === 0);
+  flow.classList.toggle('flow-full', tier === 3);
+  if (tier > shownFlowTier && shownFlowTier >= 0) {
+    flow.classList.remove('flow-bump');
+    void flow.offsetWidth;
+    flow.classList.add('flow-bump');
+    clearTimeout(flowBumpTimer);
+    flowBumpTimer = setTimeout(() => flow.classList.remove('flow-bump'), 400);
+  }
+  shownFlowTier = tier;
+}
+
+function showCue() {
+  const raw = cue();
+  const box = $('hud-cue');
+  if (!raw) {
+    if (shownCueText || shownCueKind) {
+      shownCueKind = shownCueText = '';
+      box.hidden = true;
+      box.textContent = '';
+      box.removeAttribute('data-kind');
+    }
+    return;
+  }
+  const parts = raw.split('\t');
+  const kind = parts[0], text = parts.slice(2).join('\t');
+  if (kind === shownCueKind && text === shownCueText) return;
+  shownCueKind = kind;
+  shownCueText = text;
+  box.textContent = text;
+  box.dataset.kind = kind;
+  box.hidden = false;
 }
 
 function missionRows(missions) {
@@ -754,9 +1086,10 @@ addEventListener('keydown', event => {
     return;
   }
   if (state === 'info' && event.code === 'Escape') return closeInfo();
+  if (state === 'challenge' && event.code === 'Escape') return openMenu();
   if (event.target.tagName === 'TEXTAREA' && !event.target.readOnly) return; // typing, not playing
   if (!event.repeat && performance.now() - entered > 300) {
-    if (state === 'over' && event.code === 'KeyR') return newRun(false);
+    if (state === 'over' && event.code === 'KeyR') return againRun();
     if (state === 'revive') {
       const id = { KeyQ: 'revive-quiz', KeyY: 'revive-capsule', KeyC: 'revive-coins', Escape: 'revive-no' }[event.code];
       if (id && !$(id).hidden) return $(id).click();
@@ -781,7 +1114,7 @@ addEventListener('keydown', event => {
 });
 
 // Someone still tapping Space to jump must not spend coins or skip the result after a crash.
-const SPACE_PRESSES_BUTTONS = ['menu', 'info', 'paused'];
+const SPACE_PRESSES_BUTTONS = ['menu', 'info', 'paused', 'challenge'];
 addEventListener('keyup', event => {
   if (event.code === 'Space' && !SPACE_PRESSES_BUTTONS.includes(state)) event.preventDefault();
 });
@@ -866,7 +1199,14 @@ document.addEventListener('fullscreenchange', () => { if (!document.fullscreenEl
 function guardBack() {
   if (!history.state?.run) history.pushState({ run: true }, '');
 }
-addEventListener('popstate', () => { if (state === 'quiz') closeQuiz(); else if (state === 'info') closeInfo(); else pause(); });
+addEventListener('popstate', () => {
+  if (location.hash.startsWith('#c=')) return; // a link was opened, not Back: hashchange handles it
+  if (state === 'quiz') closeQuiz();
+  else if (state === 'info') closeInfo();
+  else if (state === 'challenge') openMenu();
+  else pause();
+});
+addEventListener('hashchange', readChallengeHash);
 
 addEventListener('resize', fit);
 // Fullscreen is optional. Keep the current orientation and the in-browser layout on failure.
@@ -938,7 +1278,14 @@ $('quiz-back').onclick = closeQuiz;
 $('revive-capsule').onclick = () => useRevive(true);
 $('revive-coins').onclick = () => useRevive(false);
 $('revive-no').onclick = ascend;
-$('again').onclick = () => newRun(false);
+$('again').onclick = againRun;
+$('paste-challenge').onclick = openChallengePaste;
+$('challenge-clipboard').onclick = pasteChallengeClipboard;
+$('challenge-parse').onclick = parsePastedChallenge;
+$('challenge-accept').onclick = acceptChallenge;
+$('challenge-back').onclick = openMenu;
+$('copy-challenge').onclick = copyChallenge;
+$('normal').onclick = () => newRun(false);
 $('back').onclick = openMenu;
 $('copy').onclick = copyResult;
 for (const input of document.querySelectorAll('#options input')) input.onchange = describeMode;
@@ -1090,6 +1437,7 @@ function restore(key, accept) {
   $('status').hidden = true;
   $('options').hidden = false;
   openMenu();
+  readChallengeHash();
   prepareMusic();
 })().catch(error => {
   scriptFailed();
