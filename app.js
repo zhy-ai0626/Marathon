@@ -8,7 +8,15 @@ const TEXTURES = ['background', 'road_texture', 'container_front', 'container_si
   'run', 'jump', 'boost', 'slide', 'coin', 'magnet', 'sprite', 'revival', 'treadmill', 'random', 'board',
   'coin_neon', 'coin_subway', 'coin_dunes', 'coin_glacier', 'coin_changan', 'coin_route66', 'coin_campus', 'coin_exam',
   'obs_campus_jump', 'obs_campus_slide', 'obs_campus_block', 'obs_exam_jump', 'obs_exam_slide', 'obs_exam_block',
+  'obs_changan_jump', 'obs_changan_slide', 'obs_changan_block', 'obs_glacier_jump', 'obs_glacier_slide', 'obs_glacier_block',
+  'obs_dunes_jump', 'obs_dunes_slide', 'obs_dunes_block', 'obs_route66_jump', 'obs_route66_slide', 'obs_route66_block',
   'bldg_campus_hall', 'bldg_campus_flametree', 'bldg_campus_palm', 'bldg_campus_lotus', 'bldg_exam_shelf', 'bldg_exam_desk', 'bldg_exam_board',
+  'bldg_neon_apt', 'bldg_neon_arcade', 'bldg_neon_vending', 'bldg_neon_mall',
+  'bldg_subway_escalator', 'bldg_subway_lightbox', 'bldg_subway_ticket', 'bldg_subway_pillar',
+  'bldg_dunes_oasis', 'bldg_dunes_tent', 'bldg_dunes_camel', 'bldg_dunes_ruin',
+  'bldg_route66_motel', 'bldg_route66_gas', 'bldg_route66_cactus', 'bldg_route66_billboard',
+  'bldg_changan_tavern', 'bldg_changan_tree', 'bldg_changan_stall', 'bldg_changan_arch',
+  'bldg_glacier_spruce', 'bldg_glacier_cabin', 'bldg_glacier_crystal', 'bldg_glacier_camp',
   'pagoda', 'sakura', 'bldg_torii', 'bldg_castle', 'bldg_lantern', 'bldg_shop', 'bldg_bamboo', 'bldg_pine', 'bldg_kitsune', 'bldg_bell'];
 const MODES = { DAILY: '每日挑战', ENDLESS: '无尽模式', TARGET_RUN: '目标赛' };
 const DIFFICULTIES = { EASY: '简单', MEDIUM: '普通', HARD: '困难' };
