@@ -1,113 +1,148 @@
-**English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)
-
 <div align="center">
 
-# You Can't Outrun Me! (YCOM)
+**简体中文** · [English](README.en.md)
 
-**An endless 3D-perspective runner built entirely in JavaFX, with a Ukiyo-e look**
+# 你跑不过我！（YCOM）
 
-![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
-![JavaFX](https://img.shields.io/badge/JavaFX-23-007396)
-![Maven](https://img.shields.io/badge/build-Maven-C71A36?logo=apachemaven&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-265%20JUnit%205-25A162?logo=junit5&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.1.0-blue)
+**三车道 3D 跑酷：换道、跳跃、滑铲，看你能跑多远**
 
-<img src="screenshots/screenshot_gameplay.png" alt="Gameplay" width="720">
+[![网页版直接开玩](https://img.shields.io/badge/网页版-直接开玩-C6F432?style=for-the-badge&logo=googlechrome&logoColor=black)](https://zhy-ai0626.github.io/Marathon/)
+[![下载 Windows 版](https://img.shields.io/badge/下载-Windows%20版-0078D4?style=for-the-badge)](https://github.com/zhy-ai0626/Marathon/releases/latest/download/YCOM-windows-x64.zip)
+[![下载 Mac 版](https://img.shields.io/badge/下载-Mac%20版-222222?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/zhy-ai0626/Marathon/releases/latest/download/YCOM-macos-arm64.dmg)
+
+<a href="https://zhy-ai0626.github.io/Marathon/"><img src="screenshots/play.jpg" alt="游戏画面：冰川极光地图" width="760"></a>
 
 </div>
 
----
+## 开始玩
 
-## Overview
+| 版本 | 怎么玩 | 说明 |
+|---|---|---|
+| **网页版** | [打开就能玩](https://zhy-ai0626.github.io/Marathon/) | 电脑和手机都行，不用安装，不用登录 |
+| **Windows 版** | [下载 zip](https://github.com/zhy-ai0626/Marathon/releases/latest/download/YCOM-windows-x64.zip) | Windows 10 / 11 64 位。先整个解压，再双击 `YCOM.exe` |
+| **Mac 版** | [下载 dmg](https://github.com/zhy-ai0626/Marathon/releases/latest/download/YCOM-macos-arm64.dmg) | 只支持 Apple 芯片（M 系列）。打开后把 YCOM 拖到「应用程序」文件夹 |
 
-Run down an endlessly generated three-lane track: switch lanes, jump and slide to dodge obstacles, grab coins and power-ups, and survive as the speed keeps climbing.
-
-All 3D visuals come from a **custom perspective-projection engine** drawn on a JavaFX Canvas — no 3D engine involved. Physics runs on a fixed-timestep background thread, and the render thread interpolates between snapshots for smooth motion.
-
-See [CHANGELOG.md](CHANGELOG.md) for release notes and [docs/v2/ARCHITECTURE.md](docs/v2/ARCHITECTURE.md) for the technical deep dive.
-
-## Gameplay
-
-| Area | Details |
-|---|---|
-| Core loop | Three lanes; jump barricades, slide under high containers; purple sweepers patrol across all lanes — time your move through the gap |
-| Power-ups | Magnet, energy drink (sprint / invincibility), score multiplier, revival capsule |
-| Modes | **Endless** (default, no finish line, escalating speed & difficulty, biome rotation every 800 m, procedural + handcrafted layouts), **Target Run** (win at 10,000 points), **Daily Challenge** (one fixed seed per UTC day — everyone runs the same track) |
-| Missions & combo | 3 random missions per run pay bonus coins; near-misses, coin streaks and boosted smashes build a flow multiplier that resets on a hit |
-| Replay & ghost | Every run records its seed and inputs — watch your best run or race its translucent ghost |
-| Built-in AI (`v2.1.0`) | Pure-Java zero-dependency **Endless V3.5 Dueling DQN** (`com.ycom.ai`): click **AI 观战** (Watch AI) on the main menu for live autopilot runs (isolated from your profile/leaderboards) or **挑战 AI 影子** (Race AI Ghost) to race a pre-simulated AI run on the same seed; see [docs/AI_SHOWCASE.md](docs/AI_SHOWCASE.md) |
-| Progression | Accounts; coins, capsules, high scores and skins persist; shop sells capsules, 5 skins and head starts |
-| Revive | Spend a capsule or coins (escalating cost) to continue with brief invincibility |
-| Leaderboard | Dual-tab top 10 across local accounts (**Endless** score / distance / survival time and **Target Run**), visible before login |
-| Themes | Eleven visual maps: Classic Ukiyo-e, Neon City, Subway tunnel, Sunset Shrine, Cyber Highway, Dunes Night, Bamboo Dawn, Glacier Aurora, Lava Cavern, Chang'an Lantern Fair and Route 66 — each with its own obstacle language (four add signature moving hazards), switchable from a swatch strip on the main menu, rotating every 800 m in Endless Mode |
-| Settings | Replayable tutorial, volume, fullscreen, UI scale, key rebinding, color-blind assist, developer debug overlay |
+两个下载版都自带 Java，不用另外安装。
 
 <details>
-<summary><b>Home menu screenshot</b></summary>
+<summary><b>第一次打开被系统拦住怎么办</b></summary>
 
-![Home Menu](screenshots/screenshot_home.png)
+安装包没有购买代码签名，系统会提醒一次。请先确认文件是从本仓库下载的。
+
+- **Windows**：出现「Windows 已保护你的电脑」时，点「更多信息」→「仍要运行」。
+- **Mac**：先双击一次，关掉提示，再到「系统设置 → 隐私与安全性」点「仍要打开」。
 
 </details>
 
-## Getting Started
+### 操作
 
-Requires **JDK 21+**. JavaFX 23 is pulled in by Maven, and the Maven Wrapper is included — no system Maven needed.
+| 动作 | 键盘 | 手机（网页版） |
+|---|---|---|
+| 左右换道 | ← → 或 A D | 左右滑 |
+| 跳跃 | ↑ 或 W | 上滑 |
+| 滑铲 | ↓ 或 S | 下滑 |
+| 暂停 | P 或 Esc | 屏幕上的暂停按钮 |
+
+在空中按滑铲会快速落地并接上滑铲；站在车厢顶上可以直接从侧面跳下。
+
+## 玩法
+
+- **无尽模式**：没有终点，速度和难度一直往上走，每 800 米换一张地图。
+- **每日挑战**：每天一条固定赛道，所有人跑的都一样。
+- **道具**：磁铁、能量饮料、分数翻倍、复活胶囊、滑板等。滑板能替你挡一次撞击。
+- **连贯倍率**：擦身躲开障碍、连续吃金币会涨倍率，要一直保持才不会掉。
+- **答题复活**：撞倒后答对一道考研题就能接着跑，不限次数。最高分只算第一次答题复活之前的成绩。内置 220 道题，也能导入自己的题库。
+- **回放和影子**：可以重看最佳一局，或者和自己的影子赛跑。
+
+### 网页版和下载版的区别
+
+| 功能 | 网页版 | 下载版 |
+|---|:---:|:---:|
+| 无尽模式、每日挑战、九张地图、答题复活 | ✓ | ✓ |
+| 手机触屏 | ✓ | |
+| 把自己的影子做成链接发给朋友 | ✓ | |
+| 目标赛（10,000 分获胜） | | ✓ |
+| 商店和 7 个角色 | | ✓ |
+| 看 AI 跑、和 AI 影子比赛 | | ✓ |
+
+成绩和存档只保存在你自己的设备上，两个版本不互通。
+
+## 九张地图
+
+每张地图有自己的障碍、金币和路边景物。
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/maps/classic.jpg" alt="经典浮世绘" width="270"><br>经典浮世绘</td>
+    <td align="center"><img src="screenshots/maps/neon.jpg" alt="霓虹都市" width="270"><br>霓虹都市</td>
+    <td align="center"><img src="screenshots/maps/subway.jpg" alt="地铁隧道" width="270"><br>地铁隧道</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/maps/dunes.jpg" alt="沙海星夜" width="270"><br>沙海星夜</td>
+    <td align="center"><img src="screenshots/maps/glacier.jpg" alt="冰川极光" width="270"><br>冰川极光</td>
+    <td align="center"><img src="screenshots/maps/changan.jpg" alt="长安灯会" width="270"><br>长安灯会</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/maps/route66.jpg" alt="66 号公路" width="270"><br>66 号公路</td>
+    <td align="center"><img src="screenshots/maps/campus.jpg" alt="南强校园" width="270"><br>南强校园</td>
+    <td align="center"><img src="screenshots/maps/exam.jpg" alt="考研之夜" width="270"><br>考研之夜</td>
+  </tr>
+</table>
+
+「南强校园」是学生自绘的致敬作品，与厦门大学官方无关。
+
+## 给开发者
+
+3D 画面由自己写的**透视投影引擎**画在 JavaFX Canvas 上，没有用 3D 引擎。物理在固定步长的后台线程里跑，渲染线程在两帧之间插值。内置 AI 是纯 Java 实现的 Dueling DQN，训练代码在 [ai/](ai/README.md)。
+
+> 这个仓库里的源码目前是 2.1.0，网页版和下载版（2.2.0）更新，新增内容的源码还没有同步过来。
+
+需要 **JDK 21+**，Maven 和 JavaFX 会自动下载：
 
 ```bash
 git clone https://github.com/zhy-ai0626/Marathon.git
 cd Marathon
-./mvnw javafx:run          # on Windows: mvnw.cmd javafx:run
+./mvnw javafx:run          # Windows 用 mvnw.cmd javafx:run
 ```
-
-### Tests
 
 ```bash
-./mvnw test                # 265 JUnit 5 unit tests
-./mvnw test -Pstress       # 100,000-seed track reachability stress suite
-./mvnw verify              # tests + JaCoCo coverage report (target/site/jacoco)
+./mvnw test                # 单元测试
+./mvnw test -Pstress       # 10 万个种子的赛道可达性压力测试
 ```
 
-### Native installers
-
-```bash
-bash packaging/build-installer.sh                                        # macOS .dmg / Linux app-image
-powershell -ExecutionPolicy Bypass -File packaging\build-installer.ps1   # Windows .msi (needs WiX)
-```
-
-The scripts use `jpackage` to bundle the app with a Java runtime into `dist/`. Each installer must be built on its own platform.
-
-### Saved data
-
-Player data lives in `~/.marathon_runner/` as versioned JSON with automatic forward migration. Passwords are stored as salted PBKDF2 hashes; plaintext passwords from 1.0 saves are upgraded on the next successful login.
-
-## Architecture
-
-State, logic and rendering are strictly separated:
-
-```text
-           ┌──────────── ycom-physics thread (fixed timestep) ────────────┐
-input ───▶ │ GameSession ─▶ GameWorld (entities) ─▶ Collision / Spawner / Missions │
-           └───────────────────────────┬──────────────────────────────────┘
-                                       │ immutable RenderFrame snapshots (tagged with sessionId)
-                                       ▼
-           ┌─────────── JavaFX Application Thread ───────────┐
-           │ RenderSystem ─▶ RendererRegistry ─▶ ObjectRenderers │  ──▶ Canvas
-           └─────────────────────────────────────────────────┘
-```
-
-### Technical highlights
-
-- **Decoupled render pipeline**: the physics thread publishes immutable snapshot pairs that the render thread interpolates between, so drawing never touches mutable entity state
-- **Event bus**: systems talk through a typed `EventBus` (coin pickups, hits, score bonuses) instead of direct references, keeping them independently testable
-- **Fully decoupled missions**: `MissionService` only subscribes to events and draws 3 missions from 12+ templates per run; no gameplay system knows missions exist
-- **Chunk-based & procedural level generation**: the track is assembled from 40 hand-designed chunks, weighted and gated by difficulty and elapsed time, blended with 6 procedural archetypes in Endless Mode — varied and always reachable
-- **Deterministic generation**: the seed fully determines chunks, pickups and events, enabling daily challenges, exact replays and a 100k-seed stress validator
-- **Session-tagged snapshots**: quick restarts never render a stale frame; catch-up burst limiting keeps the game responsive under load
-- **Observability**: both loops publish p50 / p95 / p99 frame times and over-budget counts to the debug overlay
-- **Design patterns**: entities extend an abstract `GameObject`; rendering uses the Strategy pattern (`RendererRegistry` + `ObjectRenderer`); screens form a state machine (login, menu, playing, game over, shop, settings)
+更多文档：[更新记录](CHANGELOG.md) · [架构](docs/v2/ARCHITECTURE.md) · [地图设计](docs/MAPS.md) · [AI 说明](docs/AI_SHOWCASE.md)
 
 <details>
-<summary><b>Class diagram (Mermaid)</b></summary>
+<summary><b>架构和技术要点</b></summary>
+
+状态、逻辑、渲染三者严格分离：
+
+```text
+           ┌─────────────── ycom-physics 线程（固定步长） ───────────────┐
+输入 ───▶  │ GameSession ─▶ GameWorld（实体）─▶ Collision / Spawner / Missions │
+           └───────────────────────────┬────────────────────────────────┘
+                                       │ 不可变 RenderFrame 快照（带 sessionId）
+                                       ▼
+           ┌──────────── JavaFX 应用线程 ────────────┐
+           │ RenderSystem ─▶ RendererRegistry ─▶ 各 ObjectRenderer │  ──▶ Canvas
+           └─────────────────────────────────────────┘
+```
+
+**技术要点**
+
+- **渲染解耦**：物理线程发布不可变的快照对，渲染线程在两者之间插值，绘制时从不接触可变的实体状态
+- **事件总线**：系统之间通过类型化的 `EventBus` 通信（吃金币、被撞、加分），互不直接引用，便于单独测试
+- **任务系统完全解耦**：`MissionService` 只订阅事件，从 12+ 个模板中每局抽 3 个任务，其他系统不知道任务的存在
+- **分块与程序化关卡生成**：赛道由 40 个手工设计的分块按权重与时间解锁拼接，无尽模式额外融入 6 类程序化障碍组合，保证多样又可达
+- **确定性生成**：种子完全决定分块、道具和事件，因此能做每日挑战、精确回放和 10 万种子压力验证
+- **快照带会话标记**：快速重开时不会渲染上一局的残留帧；过载时限制补帧次数，保持响应
+- **可观测性**：两个循环都统计 p50 / p95 / p99 帧耗时和超预算次数，可在调试面板查看
+- **设计模式**：实体继承 `GameObject` 抽象类；渲染用策略模式（`RendererRegistry` + `ObjectRenderer`）；界面用状态机（菜单、游戏中、结算、商店、设置）
+
+</details>
+
+<details>
+<summary><b>类图（Mermaid）</b></summary>
 
 ```mermaid
 classDiagram
@@ -129,7 +164,6 @@ classDiagram
     RendererRegistry --> ObjectRenderer
 
     class GameState { <<interface>> +update(dt) +render() }
-    GameState <|.. LoginState
     GameState <|.. MainMenuState
     GameState <|.. PlayingState
     GameState <|.. ShopState
@@ -144,31 +178,34 @@ classDiagram
 
 </details>
 
-## Project Structure
+<details>
+<summary><b>项目结构</b></summary>
 
 ```text
 Marathon/
 ├── src/main/java/com/ycom/
-│   ├── account/    # Accounts, PBKDF2 hashing, skins, save migration
-│   ├── app/        # Entry point and multi-threaded GameLoop
-│   ├── core/       # Config, time, difficulty curve, daily seed, tutorial
-│   ├── entity/     # Player, coins, obstacles, power-ups
-│   ├── event/      # EventBus and event types
-│   ├── render/     # 3D projection, cameras, renderers, debug overlay
-│   ├── replay/     # Replay recording, playback and ghosts
-│   ├── resource/   # Texture and audio management
-│   ├── settings/   # Settings model and JSON persistence
-│   ├── state/      # Screen state machine
-│   ├── system/     # Session, render, collision, input, spawner, missions
-│   ├── theme/      # Track themes
-│   └── world/      # GameWorld entity container
-├── src/main/resources/assets/   # Audio and textures
-├── src/test/java/               # JUnit 5 tests
-├── docs/v2/                     # Architecture, implementation plan, progress log
-├── packaging/                   # jpackage installer scripts
+│   ├── account/    # 账号、PBKDF2 密码哈希、皮肤、存档迁移
+│   ├── app/        # 程序入口与多线程 GameLoop
+│   ├── core/       # 配置、时间、难度曲线、每日种子、教程
+│   ├── entity/     # 玩家、金币、障碍、道具
+│   ├── event/      # EventBus 与事件类型
+│   ├── render/     # 3D 投影、相机、各类渲染器、调试面板
+│   ├── replay/     # 回放录制、播放与幽灵
+│   ├── resource/   # 贴图与音频管理
+│   ├── settings/   # 设置模型与 JSON 持久化
+│   ├── state/      # 界面状态机
+│   ├── system/     # 会话、渲染、碰撞、输入、生成、任务等系统
+│   ├── theme/      # 赛道主题
+│   └── world/      # GameWorld 实体容器
+├── src/main/resources/assets/   # 音频与贴图
+├── src/test/java/               # JUnit 5 测试
+├── docs/v2/                     # 架构、实施计划、进度记录
+├── packaging/                   # jpackage 打包脚本
 └── pom.xml
 ```
 
-## License
+</details>
 
-MIT, see [LICENSE](LICENSE).
+## 许可证
+
+代码使用 [MIT 许可证](LICENSE)。部分图片和声音的来源还没有核对完，请不要直接拿去用在别处。
